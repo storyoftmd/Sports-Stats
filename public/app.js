@@ -1237,11 +1237,67 @@ async function scanSlate() {
   renderSpots();
 }
 
+// The "why" box under a hot / cold player: what's behind the change, from his own game log.
+function spotWhy(r, side) {
+  const all = S.gamelogs[r.p.id] || [], l5 = all.slice(0, 5);
+  const f = SPOT_STATS.find(s => s[0] === r.label)[1];
+  const A = (g, fn) => avg(g, fn);
+  const hot = side === 'hot';
+  const reasons = [];
+
+  // 1. Role: minutes.
+  const m5 = A(l5, g => g.min), mS = A(all, g => g.min), dm = m5 - mS;
+  if (Math.abs(dm) >= 3) reasons.push([dm > 0 ? 'up' : 'down', `<b>${dm > 0 ? 'Bigger' : 'Smaller'} role:</b> ${fmt1(m5)} minutes a game lately vs ${fmt1(mS)} on the season.`
+    + (dm > 0 === hot ? ' Minutes changes tend to stick more than shooting streaks.' : '')]);
+  else reasons.push(['flat', `<b>Same role:</b> ${fmt1(m5)} minutes vs ${fmt1(mS)} season, so the change isn't from playing time.`]);
+
+  // 2. Production per minute.
+  const pm5 = A(l5, g => g.min ? f(g) / g.min : 0) * 36, pmS = A(all, g => g.min ? f(g) / g.min : 0) * 36;
+  if (pmS > 0 && Math.abs(pm5 - pmS) / pmS >= 0.12)
+    reasons.push([pm5 > pmS ? 'up' : 'down', `<b>Per 36 minutes:</b> ${fmt1(pm5)} ${r.label} lately vs ${fmt1(pmS)} season. He's ${pm5 > pmS ? 'doing more' : 'doing less'} with his time on the floor.`]);
+
+  // 3. Shooting: volume vs. accuracy (for scoring stats).
+  if (['PTS', '3PM', 'PRA'].includes(r.label)) {
+    const sum = (g, k) => g.reduce((s, x) => s + x[k], 0);
+    const fga5 = A(l5, g => g.fga), fgaS = A(all, g => g.fga), tpa5 = A(l5, g => g.tpa), tpaS = A(all, g => g.tpa);
+    const fg5 = sum(l5, 'fgm') / (sum(l5, 'fga') || 1), fgS = sum(all, 'fgm') / (sum(all, 'fga') || 1);
+    const tp5 = sum(l5, 'tpm') / (sum(l5, 'tpa') || 1), tpS = sum(all, 'tpm') / (sum(all, 'tpa') || 1);
+    const three = r.label === '3PM';
+    const [vol5, volS, acc5, accS, what] = three ? [tpa5, tpaS, tp5, tpS, '3-pointers'] : [fga5, fgaS, fg5, fgS, 'shots'];
+    const volUp = (vol5 - volS) / (volS || 1), accDiff = acc5 - accS;
+    if (Math.abs(volUp) >= 0.12) reasons.push([volUp > 0 ? 'up' : 'down', `<b>${volUp > 0 ? 'More' : 'Fewer'} ${what}:</b> ${fmt1(vol5)} attempts a game vs ${fmt1(volS)} season.`
+      + (volUp > 0 === hot ? (volUp > 0 ? ' Getting more shots is a real change, not just luck.' : ' Getting fewer shots is a real change in his role, not just a slump.') : '')]);
+    if (Math.abs(accDiff) >= 0.05) reasons.push([accDiff > 0 ? 'up' : 'down', `<b>${accDiff > 0 ? 'Shooting hot' : 'Shooting cold'}:</b> ${Math.round(acc5 * 100)}% on ${what} lately vs ${Math.round(accS * 100)}% season.`
+      + (Math.abs(volUp) < 0.12 ? ` On about the same number of attempts, so this part often ${accDiff > 0 ? 'cools off' : 'bounces back'}.` : '')]);
+  }
+
+  // 4. One game doing the work?
+  const vals = l5.map(f), ext = hot ? Math.max(...vals) : Math.min(...vals);
+  const without = (vals.reduce((s, v) => s + v, 0) - ext) / Math.max(1, vals.length - 1);
+  if (vals.length >= 4 && (hot ? without < r.s * 1.05 : without > r.s * 0.95))
+    reasons.push(['warn', `<b>One game drives it:</b> a ${ext} ${r.label} night. Without it he's at ${fmt1(without)}, close to his ${fmt1(r.s)} average.`]);
+  else if (vals.length >= 4) reasons.push([hot ? 'up' : 'down', `<b>Steady, not one fluke:</b> even leaving out his ${hot ? 'best' : 'worst'} game he's at ${fmt1(without)} vs ${fmt1(r.s)} season.`]);
+
+  // 5. Tonight's setting: home / away, and this opponent.
+  const where = all.filter(g => (g.atVs === '@') !== r.p.home);
+  if (where.length >= 3) reasons.push(['info', `<b>${r.p.home ? 'At home' : 'On the road'} tonight:</b> he averages ${fmt1(A(where, f))} ${r.label} ${r.p.home ? 'at home' : 'away'} this season (${where.length} games).`]);
+  const vs = all.filter(g => g.opp === r.p.opp);
+  if (vs.length) reasons.push(['info', `<b>Vs ${esc(r.p.opp)} this season:</b> ${vs.map(g => `${f(g)} on ${fmtDate(g.date)}`).join(', ')}.`]);
+
+  const icon = { up: '▲', down: '▼', flat: '•', warn: '⚠', info: 'ℹ' };
+  return `<div class="spot-why ${side}">
+    <div class="why-games">${l5.map(g => `<span class="${f(g) > r.line ? 'over' : f(g) < r.line ? 'under' : ''}" title="${fmtDate(g.date)} ${g.atVs} ${esc(g.opp)}">
+      <b>${f(g)}</b><small>${g.atVs === '@' ? '@' : ''}${esc(g.opp)}</small></span>`).join('')}<em>line ${r.line}</em></div>
+    <ul>${reasons.map(([k, t]) => `<li class="why-${k}"><span>${icon[k]}</span><div>${t}</div></li>`).join('')}</ul>
+    <p class="muted">Last 5 games, newest first. Based on his game log only. It can't see injuries to teammates or lineup news.</p>
+  </div>`;
+}
+
 function renderSpots() {
   const { hot, cold, at, count } = S.spots;
   const item = (r, side) => {
     const ban = Ban.active(r.p.id, r.p.name);
-    return `<div class="spot ${side}">
+    return `<div class="spot ${side}" data-why="${r.p.id}" title="Click for why">
       <img src="${esc(r.p.head)}" alt="" onerror="this.style.visibility='hidden'">
       <div class="spot-main">
         <div class="spot-name">${esc(r.p.name)} ${ban ? '<span class="ban-mark" title="On your banned list">🚫</span>' : ''}
@@ -1253,7 +1309,8 @@ function renderSpots() {
       <div class="spot-act">
         <button class="btn ghost sm" data-spot="${r.p.id}" data-stat="${r.label}" data-line="${r.line}" data-side="${side === 'hot' ? 'over' : 'under'}">+ ${side === 'hot' ? 'Over' : 'Under'} ${r.line}</button>
         <button class="btn ghost sm" data-view="${r.p.id}" data-team="${r.p.teamId}">Form →</button>
-      </div></div>`;
+      </div></div>
+      ${S.spotOpen === r.p.id ? spotWhy(r, side) : ''}`;
   };
   $('#home-spots').innerHTML = `<div class="spots-grid">
       <div><h3 class="spots-h hot">🔥 Running hot</h3>${hot.map(r => item(r, 'hot')).join('') || '<p class="muted">Nobody well above their average.</p>'}</div>
@@ -1263,6 +1320,11 @@ function renderSpots() {
       each player's biggest change (12%+) shown · line = season average rounded to the nearest .5 ·
       <button class="linkish" id="spots-rescan">Scan again</button></p>`;
   $('#spots-rescan').onclick = scanSlate;
+  $$('#home-spots [data-why]').forEach(el => el.onclick = e => {
+    if (e.target.closest('button')) return;
+    S.spotOpen = S.spotOpen === el.dataset.why ? null : el.dataset.why;
+    renderSpots();
+  });
   $$('#home-spots [data-view]').forEach(b => b.onclick = () => openPlayer(b.dataset.team, b.dataset.view));
   $$('#home-spots [data-spot]').forEach(b => b.onclick = () => {
     const p = [...hot, ...cold].find(r => r.p.id === b.dataset.spot).p;
