@@ -47,6 +47,11 @@
       <div class="home-head"><h2>Today's games</h2><span class="muted" id="games-sub"></span></div>
       <div id="home-games" class="games-strip"></div>
 
+      <div class="home-head"><h2>Tonight's best spots</h2>
+        <span class="muted" id="spots-sub">Who's running hot or cold coming into tonight</span></div>
+      <div id="home-spots"><button class="btn" id="spots-scan">Scan tonight's slate</button>
+        <span class="muted spots-hint">Checks every team's points, rebounds and assists leaders: last 5 games vs their season average.</span></div>
+
       <div class="home-head"><h2>Latest news</h2><div class="chips" id="news-filter"></div></div>
       <div id="home-news"></div>
     </section>
@@ -134,12 +139,24 @@
           <button data-v="redeemed">Redeemed</button>
         </div>
         <span class="muted" id="ban-count"></span>
+        <button class="btn ghost" id="ban-share">🔗 Share my list</button>
       </div>
+      <div id="ban-share-box" class="hidden"></div>
+      <div id="ban-shared" class="hidden"></div>
       <div id="ban-list"></div>
       <p class="muted">Your list is saved in this browser on this computer only, so nobody else sees it.
         "Since the ban" compares his games after you banned him with his season averages.</p>
     </section>
   </main>
+
+  <!-- Parlay slip -->
+  <button class="slip-fab hidden" id="slip-open">🎟️ Slip <span id="slip-n">0</span></button>
+  <div class="modal hidden" id="slip" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <button class="modal-close" id="slip-close" aria-label="Close">×</button>
+      <div id="slip-body"></div>
+    </div>
+  </div>
 
   <!-- News reader -->
   <div class="modal hidden" id="reader" role="dialog" aria-modal="true">
@@ -152,6 +169,7 @@
   <footer class="footer">
     Data: ESPN public feeds and the official NBA injury report. News stories belong to ESPN; full articles open on ESPN.com.
     For information only. Past results don't guarantee future performance. Bet responsibly. 21+. If gambling stops being fun, call 1-800-GAMBLER.
+    <br><a href="/status.html">Site status</a>
   </footer>
 
   <script type="module" src="app.js"></script>

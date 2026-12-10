@@ -36,7 +36,8 @@ export async function onRequestGet({ request }) {
     status: 200,
     headers: {
       'content-type': up.headers.get('content-type') || 'application/octet-stream',
-      'cache-control': `public, max-age=${Math.min(ttl, 60)}`,
+      // Let the visitor's browser reuse it too (up to 10 min), so going back to a player or game is instant.
+      'cache-control': `public, max-age=${Math.min(ttl, 600)}`,
     },
   });
 }
