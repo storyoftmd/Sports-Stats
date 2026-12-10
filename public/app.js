@@ -44,7 +44,7 @@ function showTab(name) {
   $$('.panel').forEach(p => p.classList.toggle('active', p.id === `tab-${name}`));
   if (name === 'injuries' && !S.injLoadedAt) loadInjuries();
   if (name === 'banned') { renderBanned(); loadPlayerIndex(); }
-  if (name === 'home' && Date.now() - (S.homeAt || 0) > HOME_REFRESH_MS) loadHome();
+  if ((name === 'home' || name === 'game') && Date.now() - (S.homeAt || 0) > HOME_REFRESH_MS) loadHome();
   window.scrollTo({ top: 0 });
 }
 $$('.tab').forEach(t => t.onclick = () => showTab(t.dataset.tab));
@@ -89,9 +89,13 @@ async function loadRoster(teamId) {
       height: a.displayHeight, weight: a.displayWeight, age: a.age, exp: a.experience?.years,
       headshot: a.headshot?.href || headshot(a.id), injury: a.injuries?.[0]?.status || null, teamId: String(teamId),
       startedLast: !!last?.ids.has(String(a.id)), depthStarter: rk[0]?.idx === 0,
+      dcSlots: rk.map(x => x.pos), injuryDetail: a.injuries?.[0]?.details?.type || a.injuries?.[0]?.type?.description || '',
     };
   }).sort((a, b) => b.startedLast - a.startedLast || a.depth - b.depth || a.name.localeCompare(b.name));
-  const out = { players, info: dc?.team || null, last };
+  // Depth chart by slot (PG..C), in order, for projected matchups.
+  const slots = {};
+  for (const key of ['pg', 'sg', 'sf', 'pf', 'c']) slots[key.toUpperCase()] = (posMap[key]?.athletes || []).map(a => String(a.id));
+  const out = { players, info: dc?.team || null, last, slots };
   S.rosters[teamId] = out;
   return out;
 }
@@ -904,10 +908,10 @@ async function loadHome() {
   S.homeAt = Date.now();
   $('#hero-date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   if (!S.news) $('#home-news').innerHTML = loading('Loading the latest NBA news…');
-  if (!S.games) $('#home-games').innerHTML = loading("Loading today's games…");
+  if (!S.games) $('#home-games').innerHTML = $('#game-list').innerHTML = loading("Loading today's games…");
   await Promise.all([
     getJSON(`${ESPN}/scoreboard`).then(d => { S.games = d.events || []; renderGames(); })
-      .catch(e => { $('#home-games').innerHTML = errBox(e); }),
+      .catch(e => { $('#home-games').innerHTML = $('#game-list').innerHTML = errBox(e); }),
     getJSON(`${ESPN}/news?limit=50`).then(d => {
       S.news = (d.articles || []).filter(a => a.headline).sort((a, b) => new Date(b.published) - new Date(a.published));
       renderNews();
@@ -917,9 +921,9 @@ async function loadHome() {
 
 function renderGames() {
   const g = S.games;
-  $('#games-sub').textContent = g.length ? `${g.length} game${g.length > 1 ? 's' : ''} · click one to compare the matchup` : '';
-  if (!g.length) { $('#home-games').innerHTML = '<p class="empty">No NBA games today.</p>'; return; }
-  $('#home-games').innerHTML = g.map(ev => {
+  $('#games-sub').textContent = g.length ? `${g.length} game${g.length > 1 ? 's' : ''} · click one for matchups & last 5` : '';
+  if (!g.length) { $('#home-games').innerHTML = $('#game-list').innerHTML = '<p class="empty">No NBA games today.</p>'; return; }
+  const html = g.map(ev => {
     const c = ev.competitions[0], st = c.status?.type || ev.status?.type || {};
     const side = ha => c.competitors.find(x => x.homeAway === ha);
     const away = side('away'), home = side('home');
@@ -934,16 +938,161 @@ function renderGames() {
         <span class="muted">${esc(t.records?.[0]?.summary || '')}</span>
         <span class="gs-score ${won ? 'won' : ''}">${st.state === 'pre' ? '' : esc(t.score)}</span></div>`;
     };
-    return `<button class="game-card ${live ? 'live' : ''}" data-a="${away.team.id}" data-h="${home.team.id}">
+    return `<button class="game-card ${live ? 'live' : ''} ${String(S.game?.id) === String(ev.id) ? 'sel' : ''}" data-ev="${ev.id}">
       <div class="gs-when">${live ? '<span class="live-dot"></span>' : ''}${when}</div>
       ${row(away)}${row(home)}
       ${odds?.details ? `<div class="gs-odds muted">${esc(odds.details)}${odds.overUnder ? ` · O/U ${esc(odds.overUnder)}` : ''}</div>` : ''}
     </button>`;
   }).join('');
-  $$('#home-games .game-card').forEach(b => b.onclick = () => {
-    $('#h2h-a').value = b.dataset.a; $('#h2h-b').value = b.dataset.h;
-    showTab('h2h'); $('#h2h-go').click();
+  $('#home-games').innerHTML = $('#game-list').innerHTML = html;
+  $$('#home-games .game-card, #game-list .game-card').forEach(b => b.onclick = () => openGame(b.dataset.ev));
+}
+
+// ---------------------------------------------------------------- GAME PREVIEW (from today's games)
+const SLOTS = ['PG', 'SG', 'SF', 'PF', 'C'];
+const isOut = p => /^out/i.test(p.injury || '');
+
+// Run async jobs a few at a time so one game preview doesn't flood ESPN.
+async function pool(items, n, fn) {
+  const q = [...items];
+  await Promise.all(Array.from({ length: Math.min(n, q.length) }, async () => { while (q.length) await fn(q.shift()).catch(() => { }); }));
+}
+
+// Projected starting five: first healthy player listed at each depth-chart slot.
+function projectedFive(roster) {
+  const byId = Object.fromEntries(roster.players.map(p => [p.id, p]));
+  const used = new Set(), five = {};
+  for (const s of SLOTS) {
+    const id = (roster.slots?.[s] || []).find(x => byId[x] && !used.has(x) && !isOut(byId[x]));
+    if (id) { five[s] = byId[id]; used.add(id); }
+  }
+  // Fill any gap with who started the last game, then anyone healthy.
+  for (const s of SLOTS) {
+    if (five[s]) continue;
+    const pick = roster.players.find(p => !used.has(p.id) && !isOut(p) && p.startedLast)
+      || roster.players.find(p => !used.has(p.id) && !isOut(p));
+    if (pick) { five[s] = pick; used.add(pick.id); }
+  }
+  return five;
+}
+
+function last5(pid) {
+  const g = S.gamelogs[pid];
+  if (!g) return null;
+  return g.slice(0, 5);
+}
+const statLine = games => games?.length
+  ? `<b>${fmt1(avg(games, g => g.pts))}</b> pts · ${fmt1(avg(games, g => g.reb))} reb · ${fmt1(avg(games, g => g.ast))} ast · ${fmt1(avg(games, g => g.tpm))} 3pm`
+  : games ? '<span class="muted">No games logged</span>' : '<span class="muted">loading…</span>';
+
+async function openGame(evId) {
+  const ev = S.games?.find(e => String(e.id) === String(evId));
+  if (!ev) return;
+  S.game = ev;
+  if (!$('#tab-game').classList.contains('active')) showTab('game');
+  $$('#game-list .game-card').forEach(b => b.classList.toggle('sel', b.dataset.ev === String(ev.id)));
+  const c = ev.competitions[0];
+  const away = c.competitors.find(x => x.homeAway === 'away'), home = c.competitors.find(x => x.homeAway === 'home');
+  const A = S.teamById[away.team.id], H = S.teamById[home.team.id];
+  const st = c.status?.type || {};
+  const odds = c.odds?.[0];
+  const when = st.state === 'pre' ? new Date(ev.date).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : (st.shortDetail || st.detail || '');
+  const view = $('#game-view');
+  view.innerHTML = `
+    <div class="gp-head">
+      <div class="gp-teams">
+        <div class="gp-team" style="--tc:${A.color}"><img src="${A.logo}" alt=""><div><b>${esc(A.name)}</b><span class="muted">${esc(away.records?.[0]?.summary || '')} · Away</span></div>
+          ${st.state !== 'pre' ? `<span class="gp-score">${esc(away.score)}</span>` : ''}</div>
+        <div class="gp-at">@<small>${esc(when)}</small>${odds?.details ? `<small class="muted">${esc(odds.details)}${odds.overUnder ? ` · O/U ${esc(odds.overUnder)}` : ''}</small>` : ''}</div>
+        <div class="gp-team right" style="--tc:${H.color}">${st.state !== 'pre' ? `<span class="gp-score">${esc(home.score)}</span>` : ''}
+          <div><b>${esc(H.name)}</b><span class="muted">${esc(home.records?.[0]?.summary || '')} · Home</span></div><img src="${H.logo}" alt=""></div>
+      </div>
+      <button class="btn ghost" id="gp-h2h">Past meetings (Head-to-Head) →</button>
+    </div>
+    <h3 class="section-title">Projected matchups <span class="muted">· who's likely guarding who</span></h3>
+    <div id="gp-matchups">${loading('Loading both rosters…')}</div>
+    <p class="muted gp-note">Projected from each team's depth chart: starters are paired by position (PG vs PG, SG vs SG…), skipping anyone listed Out.
+      Coaches switch assignments during games, so treat this as the most likely starting matchup, not a guarantee.</p>
+    <h3 class="section-title">Every player, last 5 games <span class="muted">· click a row for each game</span></h3>
+    <div class="gp-rosters" id="gp-rosters"></div>`;
+  view.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('#gp-h2h').onclick = () => { $('#h2h-a').value = A.id; $('#h2h-b').value = H.id; showTab('h2h'); $('#h2h-go').click(); };
+
+  let ra, rh;
+  try { [ra, rh] = await Promise.all([loadRoster(A.id), loadRoster(H.id)]); }
+  catch (e) { $('#gp-matchups').innerHTML = errBox(e); return; }
+  if (S.game !== ev) return;
+  const fa = projectedFive(ra), fh = projectedFive(rh);
+  const draw = () => {
+    if (S.game !== ev) return;
+    renderMatchups(A, H, fa, fh);
+    renderGameRoster(A, H, ra, 'a');
+    renderGameRoster(H, A, rh, 'h');
+  };
+  draw();
+  // Starters first, then everyone else; redraw as logs arrive (at most ~3 times a second).
+  const starters = [...Object.values(fa), ...Object.values(fh)].map(p => p.id);
+  const rest = [...ra.players, ...rh.players].map(p => p.id).filter(id => !starters.includes(id));
+  let pending = null;
+  const soon = () => { pending ||= setTimeout(() => { pending = null; draw(); }, 300); };
+  await pool([...starters, ...rest], 6, async id => { if (!S.gamelogs[id]) { await loadGamelog(id); soon(); } });
+  draw();
+}
+
+function vsOpp(pid, oppAbbr) {
+  const g = (S.gamelogs[pid] || []).filter(x => x.opp === oppAbbr);
+  return g.length ? g : null;
+}
+
+function renderMatchups(A, H, fa, fh) {
+  const side = (p, team, opp, right) => {
+    if (!p) return `<div class="mu-p ${right ? 'right' : ''} muted">No healthy player listed</div>`;
+    const g = last5(p.id), vs = vsOpp(p.id, opp.abbr);
+    return `<div class="mu-p ${right ? 'right' : ''}" data-team="${team.id}" data-player="${p.id}">
+      <img src="${p.headshot}" alt="" onerror="this.style.visibility='hidden'">
+      <div><div class="mu-name">${starterMark(p)}${esc(p.name)} ${banMark(p.id, p.name)}${injBadge(p.injury)}</div>
+        <div class="mu-stats">L5: ${statLine(g)}</div>
+        ${vs ? `<div class="mu-vs">vs ${esc(opp.abbr)} this season (${vs.length}g): ${fmt1(avg(vs, x => x.pts))} pts · ${fmt1(avg(vs, x => x.reb))} reb · ${fmt1(avg(vs, x => x.ast))} ast</div>` : ''}
+      </div></div>`;
+  };
+  $('#gp-matchups').innerHTML = `<div class="mu-grid">
+    <div class="mu-hd"><img src="${A.logo}" alt="">${esc(A.abbr)}</div><div></div><div class="mu-hd right">${esc(H.abbr)}<img src="${H.logo}" alt=""></div>
+    ${SLOTS.map(s => `${side(fa[s], A, H, false)}<div class="mu-slot">${s}</div>${side(fh[s], H, A, true)}`).join('')}
+  </div>`;
+  $$('#gp-matchups .mu-p[data-player]').forEach(el => el.onclick = () => openPlayer(el.dataset.team, el.dataset.player));
+}
+
+function renderGameRoster(T, Opp, roster, key) {
+  const open = S.gpOpen || (S.gpOpen = new Set());
+  const rows = roster.players.map(p => ({ p, g: last5(p.id) }))
+    .sort((x, y) => isOut(x.p) - isOut(y.p) || (avg(y.g || [], g => g.min) || 0) - (avg(x.g || [], g => g.min) || 0));
+  const A = (g, f) => g?.length ? fmt1(avg(g, f)) : g ? '–' : '…';
+  const body = rows.map(({ p, g }) => {
+    const vs = vsOpp(p.id, Opp.abbr);
+    const detail = open.has(p.id) && g?.length ? `<tr class="gp-detail"><td colspan="9"><table class="mini">
+        <thead><tr><th class="l">Date</th><th class="l">Opp</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th><th>PRA</th><th>FG</th></tr></thead>
+        <tbody>${g.map(x => `<tr><td class="l">${fmtDate(x.date)}</td><td class="l">${x.atVs} ${esc(x.opp)} <span class="${x.result === 'W' ? 'win' : 'loss'}">${esc(x.result)}</span></td>
+          <td>${x.min}</td><td>${x.pts}</td><td>${x.reb}</td><td>${x.ast}</td><td>${x.tpm}</td><td>${x.pts + x.reb + x.ast}</td><td>${x.fgm}-${x.fga}</td></tr>`).join('')}</tbody></table>
+        ${vs ? `<div class="mu-vs">vs ${esc(Opp.abbr)} this season: ${vs.map(x => `${fmtDate(x.date)} ${x.pts}/${x.reb}/${x.ast}`).join(' · ')} <span class="muted">(pts/reb/ast)</span></div>` : ''}
+        <button class="btn ghost sm" data-full="${p.id}">Full player page →</button></td></tr>` : '';
+    return `<tr class="gp-row ${isOut(p) ? 'out' : ''} ${open.has(p.id) ? 'open' : ''}" data-pid="${p.id}">
+      <td class="l"><span class="caret">${open.has(p.id) ? '▾' : '▸'}</span> ${starterMark(p)}<b>${esc(p.name)}</b> ${banMark(p.id, p.name)}${injBadge(p.injury)}</td>
+      <td class="l muted">${esc(p.espnPos || '')}</td>
+      <td>${A(g, x => x.min)}</td><td><b>${A(g, x => x.pts)}</b></td><td>${A(g, x => x.reb)}</td><td>${A(g, x => x.ast)}</td>
+      <td>${A(g, x => x.tpm)}</td><td>${A(g, x => x.pts + x.reb + x.ast)}</td>
+      <td class="muted">${vs ? fmt1(avg(vs, x => x.pts)) : '–'}</td></tr>${detail}`;
+  }).join('');
+  const box = document.getElementById(`gp-r-${key}`) || (() => {
+    const d = document.createElement('div'); d.id = `gp-r-${key}`; d.className = 'gp-roster'; $('#gp-rosters').appendChild(d); return d;
+  })();
+  box.innerHTML = `<h4 style="--tc:${T.color}"><img src="${T.logo}" alt="">${esc(T.name)}</h4>
+    <div class="table-wrap"><table><thead><tr><th class="l">Player</th><th class="l">Pos</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th><th>PRA</th>
+      <th title="Points per game against ${esc(Opp.name)} this season">vs ${esc(Opp.abbr)}</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  $$('.gp-row', box).forEach(r => r.onclick = () => {
+    open.has(r.dataset.pid) ? open.delete(r.dataset.pid) : open.add(r.dataset.pid);
+    renderGameRoster(T, Opp, roster, key);
   });
+  $$('[data-full]', box).forEach(b => b.onclick = e => { e.stopPropagation(); openPlayer(T.id, b.dataset.full); });
 }
 
 function renderNews() {

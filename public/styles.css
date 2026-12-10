@@ -85,6 +85,62 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
 .gs-score.won { color: var(--accent2); }
 .gs-odds { font-size: 11px; margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
 
+.game-card.sel { border-color: var(--accent); background: var(--card2); box-shadow: 0 0 0 1px var(--accent) inset; }
+
+/* Today's Games: game preview */
+#game-view { scroll-margin-top: 90px; }
+.gp-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; background: var(--card); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 14px 18px; margin-bottom: 8px; }
+.gp-teams { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 14px; min-width: 300px; }
+.gp-team { display: flex; align-items: center; gap: 10px; }
+.gp-team.right { justify-content: flex-end; text-align: right; }
+.gp-team img { width: 48px; height: 48px; }
+.gp-team b { display: block; font-size: 16px; }
+.gp-team .muted { font-size: 12px; }
+.gp-score { font-size: 28px; font-weight: 800; }
+.gp-at { text-align: center; font-size: 20px; font-weight: 800; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+.gp-at small { font-size: 12px; font-weight: 600; color: var(--accent2); }
+.gp-at small.muted { color: var(--muted); }
+.gp-note { font-size: 12px; margin-top: 6px; }
+
+.mu-grid { display: grid; grid-template-columns: minmax(0,1fr) 56px minmax(0,1fr); gap: 8px; }
+.mu-hd { display: flex; align-items: center; gap: 8px; font-weight: 800; color: var(--muted); }
+.mu-hd.right { justify-content: flex-end; }
+.mu-hd img { width: 22px; height: 22px; }
+.mu-slot { display: grid; place-items: center; font-weight: 900; color: var(--accent); background: var(--bg2); border-radius: 10px; font-size: 14px; }
+.mu-p { display: flex; gap: 10px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  padding: 8px 10px; cursor: pointer; transition: border-color .15s; }
+.mu-p:hover { border-color: var(--accent); }
+.mu-p.right { flex-direction: row-reverse; text-align: right; }
+.mu-p img { width: 46px; height: 46px; border-radius: 50%; object-fit: cover; background: var(--bg2); flex-shrink: 0; }
+.mu-name { font-weight: 700; }
+.mu-stats { font-size: 12.5px; color: #c4cedb; margin-top: 2px; }
+.mu-vs { font-size: 11.5px; color: var(--accent2); margin-top: 3px; }
+
+.gp-rosters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 16px; }
+.gp-roster table { font-size: 13px; }
+.gp-roster th, .gp-roster td { padding: 6px 7px; }
+.gp-roster h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 15px; border-left: 4px solid var(--tc); padding-left: 8px; }
+.gp-roster h4 img { width: 24px; height: 24px; }
+.gp-row { cursor: pointer; }
+.gp-row:hover td { background: var(--card2); }
+.gp-row.out { opacity: .55; }
+.gp-row .caret { color: var(--muted); display: inline-block; width: 12px; }
+.gp-detail td { background: var(--bg2); }
+table.mini { width: 100%; font-size: 12.5px; margin: 4px 0 8px; }
+table.mini th, table.mini td { padding: 4px 6px; }
+.btn.sm { padding: 5px 10px; font-size: 12px; margin-top: 6px; }
+
+@media (max-width: 700px) {
+  .gp-rosters { grid-template-columns: minmax(0,1fr); }
+  .mu-grid { grid-template-columns: minmax(0,1fr) 34px minmax(0,1fr); gap: 6px; }
+  .mu-p { flex-direction: column; align-items: flex-start; text-align: left; }
+  .mu-p.right { flex-direction: column; align-items: flex-end; }
+  .mu-p img { width: 36px; height: 36px; }
+  .gp-teams { min-width: 0; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); }
+  .gp-team img { width: 34px; height: 34px; }
+}
+
 /* Home: news */
 #news-filter .chip .muted { font-size: 11px; margin-left: 2px; }
 .news-card { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);

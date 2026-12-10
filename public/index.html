@@ -18,9 +18,10 @@
     </button>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="home" role="tab">Home<small>Today &amp; latest news</small></button>
+      <button class="tab" data-tab="game" role="tab">Today's Games<small>Matchups &amp; last 5</small></button>
       <button class="tab" data-tab="teams" role="tab">Teams &amp; Rosters<small>All 30 teams</small></button>
       <button class="tab" data-tab="player" role="tab">Player Form<small>Last 5 / 10 games</small></button>
-      <button class="tab" data-tab="h2h" role="tab">Head-to-Head<small>Season matchups</small></button>
+      <button class="tab" data-tab="h2h" role="tab">Head-to-Head<small>Past meetings</small></button>
       <button class="tab" data-tab="injuries" role="tab">Injury Report<small>Official NBA report</small></button>
       <button class="tab" data-tab="banned" role="tab">🚫 Banned List<small>Your grudge list</small></button>
     </nav>
@@ -50,6 +51,14 @@
       <div id="home-news"></div>
     </section>
 
+    <!-- TODAY'S GAMES -->
+    <section class="panel" id="tab-game">
+      <div class="page-intro"><h2>Today's Games</h2>
+        <p>Pick a game to see the projected matchups (who's likely guarding who) and every player's last 5 games side by side.</p></div>
+      <div id="game-list" class="games-strip"></div>
+      <div id="game-view"><p class="empty">Pick one of today's games above.</p></div>
+    </section>
+
     <!-- TEAMS -->
     <section class="panel" id="tab-teams">
       <div class="page-intro"><h2>Teams &amp; Rosters</h2>
@@ -76,7 +85,8 @@
     <!-- HEAD TO HEAD -->
     <section class="panel" id="tab-h2h">
       <div class="page-intro"><h2>Head-to-Head</h2>
-        <p>Every game two teams have played each other this season, compared side by side.</p></div>
+        <p>Past meetings: every game two teams have already played against each other this season, compared side by side.
+          For tonight's games, use the Today's Games tab.</p></div>
       <div class="controls">
         <label>Team A <select id="h2h-a"></select></label>
         <span class="vs">vs</span>
