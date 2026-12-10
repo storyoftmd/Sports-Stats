@@ -1177,7 +1177,7 @@ function vsOpp(pid, oppAbbr) {
 
 // ---- "Why" explanations for the ratings (shown when a number is tapped)
 const sgn = v => (v >= 0 ? '+' : '') + fmt1(v);
-const whyLi = (icon, text) => `<li><span class="why-ic">${icon}</span>${text}</li>`;
+const whyLi = (icon, text) => `<li><span class="why-ic">${icon}</span><span>${text}</span></li>`;
 function teamTrend(games, key) {   // points per game in the last 10 vs the whole season, from box scores
   const pts = g => g[key].reduce((s, p) => s + p.g.pts, 0);
   const all = avg(games, pts), last = avg(games.slice(0, 10), pts);
