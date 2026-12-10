@@ -716,15 +716,18 @@ function renderBell() {
     : changeBadge({ kind: 'changed', from: i.from, to: i.to });
   const list = [...items].reverse().slice(0, 40);
   panel.innerHTML = `<div class="bell-hd"><b>Injury report changes</b><span class="muted">${esc(st.label || '')}</span>
-      ${n ? `<button class="btn ghost sm" id="bell-read">Mark all read</button>` : ''}</div>
+      ${n ? `<button class="btn ghost sm" id="bell-read">Mark all read</button>`
+        : items.length ? `<button class="btn ghost sm" id="bell-clear" title="Remove these from the list">Clear</button>` : ''}</div>
     ${list.length ? `<div class="bell-list">${list.map(i => `
       <button class="bell-item ${st.seen.includes(i.id) ? '' : 'unread'}" data-id="${esc(i.id)}">
         <div class="bell-top">${posTag(i.team, i.player)}<b>${esc(i.player)}</b> <span class="muted">${esc(abbr(i.team))}</span>
           ${slipNames.has(normName(i.player)) ? '<span class="chg chg-slip">On your slip</span>' : ''}<span class="bell-at">${esc(i.at)}</span></div>
         <div class="bell-line">${line(i)}</div></button>`).join('')}</div>`
-      : `<p class="muted bell-empty">No changes yet today. The bell checks each new report (every 15 minutes from the NBA) and lights up when a player's status changes.</p>`}
+      : `<p class="muted bell-empty">All clear. The bell checks each new report (every 15 minutes from the NBA) and lights up when a player's status changes.</p>`}
     <button class="btn ghost sm bell-all" id="bell-open">Open the injury report →</button>`;
   $('#bell-read')?.addEventListener('click', e => { e.stopPropagation(); st.seen = items.map(i => i.id); Bell.save(st); renderBell(); });
+  // Clearing keeps the list of reports already checked, so cleared changes don't come back.
+  $('#bell-clear')?.addEventListener('click', e => { e.stopPropagation(); st.items = []; st.seen = []; Bell.save(st); renderBell(); });
   $('#bell-open').onclick = () => { closeBell(); showTab('injuries'); };
   panel.querySelectorAll('.bell-item').forEach(b => b.onclick = () => {
     const it = items.find(i => i.id === b.dataset.id);
@@ -751,6 +754,29 @@ async function goToInjuryChange(it, date) {
     await new Promise(r => setTimeout(r, 250));
   }
 }
+// ---------------------------------------------------------------- THEMES (footer picker, saved per browser)
+const THEME_KEY = 'courtside-edge.theme';
+const THEMES = [
+  { id: 'midnight', name: 'Midnight', bg: '#0d1117', card: '#1a222d' },
+  { id: 'navy', name: 'Arena navy', bg: '#0b1730', card: '#13234a' },
+  { id: 'hardwood', name: 'Hardwood night', bg: '#15100b', card: '#2b2015' },
+  { id: 'charcoal', name: 'Courtside charcoal', bg: '#111111', card: '#252525' },
+  { id: 'maple', name: 'Maple court (light)', bg: '#f4ecdf', card: '#fffaf2' },
+];
+function currentTheme() { try { return localStorage.getItem(THEME_KEY) || 'midnight'; } catch { return 'midnight'; } }
+function applyTheme(id) {
+  if (id === 'midnight') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = id;
+  try { localStorage.setItem(THEME_KEY, id); } catch { }
+  $$('#theme-pick .theme-btn').forEach(b => { const on = b.dataset.theme === id; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); });
+}
+function initThemes() {
+  const box = $('#theme-pick'); if (!box) return;
+  box.insertAdjacentHTML('beforeend', THEMES.map(t => `<button class="theme-btn" role="radio" data-theme="${t.id}">
+    <span class="theme-sw" style="--sw-bg:${t.bg};--sw-card:${t.card}"></span>${esc(t.name)}</button>`).join(''));
+  $$('.theme-btn', box).forEach(b => b.onclick = () => applyTheme(b.dataset.theme));
+  applyTheme(currentTheme());
+}
+
 function initBell() {
   $('#bell').onclick = e => {
     e.stopPropagation();
@@ -1954,6 +1980,7 @@ function showSharedBanned() {
   initSlip();
   initOdds();
   initBell();
+  initThemes();
   $('#ban-share').onclick = shareBanned;
   const fromHash = () => { const h = location.hash.slice(1); if (h && document.getElementById(`tab-${h}`)) showTab(h); };
   if (showSharedBanned()) showTab('banned');   // a friend's shared banned-list link
