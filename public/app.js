@@ -3,7 +3,8 @@
 import { fetchReportList } from './reports.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
-const ESPN_WEB = 'https://site.web.api.espn.com/apis';
+// Depth charts + game logs. (site.web.api.espn.com has the same data but refuses requests from Cloudflare.)
+const ESPN_WEB = 'https://site.api.espn.com/apis';
 const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build';
 const POSITIONS = ['G', 'F', 'C'];
 const POS_NAMES = { G: 'Guards', F: 'Forwards', C: 'Centers' };
