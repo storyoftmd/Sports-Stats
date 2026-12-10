@@ -5,6 +5,18 @@ Double-click **`start.bat`**. It opens http://localhost:8080 and starts the loca
 No installs needed. The server is plain Windows PowerShell (`serve.ps1`).
 
 ## Tabs
+## Hosting on Cloudflare Pages (free)
+
+The repo is ready for Cloudflare Pages: the site is in `public/`, and `functions/api/` holds the hosted
+versions of the two server routes (`/api/proxy` and `/api/injury-reports`) that `serve.ps1` handles locally.
+
+In Cloudflare: **Workers & Pages → Create → Pages → Connect to Git**, pick this repo, then
+- Production branch: `main`
+- Framework preset: `None`, build command: *(empty)*
+- Build output directory: `public`
+
+Every push to `main` redeploys the site.
+
 | Tab | Agent | What it does |
 |---|---|---|
 | Home | Michael Jordan | Start page: today's games (scores, spread, O/U; click one to open the matchup) and the latest NBA news with filters for trades & signings, coaches & front office, injuries; click any story to read it |

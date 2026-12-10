@@ -52,19 +52,22 @@ function Get-Upstream([string]$u) {
 # return the ones that exist, like the list on nba.com/players/injury-report. Reports found once are remembered,
 # so later checks only ask about new slots. PDFs themselves are only downloaded when the page opens one.
 $ReportSeen = @{}
-function Get-InjuryReportList([string]$date, [bool]$fresh) {
+function Get-InjuryReportList([string]$date, [bool]$fresh, [string]$part) {
   $inv = [Globalization.CultureInfo]::InvariantCulture
   $et = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Eastern Standard Time')
   if (-not $date) { $date = $et.ToString('yyyy-MM-dd') }
   $day = [DateTime]::ParseExact($date, 'yyyy-MM-dd', $inv)
   $isToday = $day.Date -eq $et.Date
-  $key = "__reports_$date"
+  $key = "__reports_${date}_$part"
   $hit = $Cache[$key]
   if (-not $fresh -and $hit -and ((Get-Date) - $hit.At).TotalSeconds -lt $hit.Ttl) { return $hit.Value }
 
+  # part=0 -> 12:00 a.m.-11:45 a.m., part=1 -> 12:00 p.m.-11:45 p.m. (matches the Cloudflare version), none -> whole day
+  $from = 0; $to = 1440
+  if ($part -eq '0') { $to = 720 } elseif ($part -eq '1') { $from = 720 }
   $probes = @()
   if ($day.Date -le $et.Date) {
-    for ($m = 0; $m -lt 1440; $m += 15) {
+    for ($m = $from; $m -lt $to; $m += 15) {
       $t = $day.AddMinutes($m)
       if ($isToday -and $t -gt $et) { break }
       $name = 'Injury-Report_' + $t.ToString('yyyy-MM-dd_hh_mmtt', $inv) + '.pdf'
@@ -139,7 +142,9 @@ try {
       elseif ($path -eq '/api/injury-reports') {
         $d = $ctx.Request.QueryString['date']
         if ($d -and $d -notmatch '^\d{4}-\d{2}-\d{2}$') { Send-Json $ctx 400 @{ error = 'date must be YYYY-MM-DD' }; continue }
-        Send-Json $ctx 200 (Get-InjuryReportList $d ($ctx.Request.QueryString['fresh'] -eq '1'))
+        $part = $ctx.Request.QueryString['part']
+        if ($part -and $part -notmatch '^[01]$') { Send-Json $ctx 400 @{ error = 'part must be 0 or 1' }; continue }
+        Send-Json $ctx 200 (Get-InjuryReportList $d ($ctx.Request.QueryString['fresh'] -eq '1') $part)
       }
       else {
         if ($path -eq '/') { $path = '/index.html' }

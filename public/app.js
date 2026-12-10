@@ -1,4 +1,6 @@
-// Courtside Edge — front end. All upstream data goes through the local server's /api/proxy (cached).
+// Courtside Edge — front end. All upstream data goes through the server's /api/proxy (cached):
+// serve.ps1 on this computer, or the Cloudflare Functions in /functions when hosted.
+import { fetchReportList } from './reports.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
 const ESPN_WEB = 'https://site.web.api.espn.com/apis';
@@ -589,9 +591,7 @@ async function loadInjuries(fresh = false) {
 
 async function loadReportList(fresh = false) {
   try {
-    const r = await fetch(`/api/injury-reports?date=${S.injDate || ''}${fresh ? '&fresh=1' : ''}`);
-    if (!r.ok) throw new Error((await r.json()).error || r.statusText);
-    S.injList = await r.json();
+    S.injList = await fetchReportList(S.injDate || '', fresh);
     if (!S.injDate) S.injDate = S.injList.date;
   } catch (e) { S.injList = e; }
   renderReportPicker();

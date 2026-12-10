@@ -1,5 +1,6 @@
 // The Office: Courtside Edge HQ. Each agent works at a desk on an NBA court, in his team's jersey.
 import { AGENTS } from './agents.js';
+import { fetchReportList } from './reports.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
 const $ = (s, el = document) => el.querySelector(s);
@@ -221,7 +222,7 @@ async function loadStatus() {
   const [teams, scoreboard, reports] = await Promise.all([
     getJSON(`${ESPN}/teams`).then(d => { checks.espnTeams = true; return d.sports[0].leagues[0].teams; }).catch(() => { checks.espnTeams = false; return null; }),
     getJSON(`${ESPN}/scoreboard`).then(d => { checks.scoreboard = true; return d; }).catch(() => { checks.scoreboard = false; return null; }),
-    fetch('/api/injury-reports').then(r => r.json()).then(d => { checks.nbaReports = true; return d; }).catch(() => { checks.nbaReports = false; return null; }),
+    fetchReportList().then(d => { checks.nbaReports = true; return d; }).catch(() => { checks.nbaReports = false; return null; }),
   ]);
   const bans = JSON.parse(localStorage.getItem('courtside-edge.banned.v1') || '[]').filter(b => !b.redeemedAt);
 

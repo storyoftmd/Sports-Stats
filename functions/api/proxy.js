@@ -1,0 +1,42 @@
+// Cloudflare Pages Function: GET /api/proxy?u=<url>
+// Same job as /api/proxy in serve.ps1: fetch allow-listed ESPN / NBA data for the page and cache it at Cloudflare's edge.
+
+const ALLOWED = /^https:\/\/(site\.api\.espn\.com|site\.web\.api\.espn\.com|sports\.core\.api\.espn\.com|content\.core\.api\.espn\.com|ak-static\.cms\.nba\.com)\//;
+
+// How long (seconds) each kind of upstream data stays cached. Keep in step with Get-Ttl in serve.ps1.
+function ttlFor(u) {
+  if (/injur/.test(u)) return 300;
+  if (/\/news/.test(u)) return 300;
+  if (/scoreboard/.test(u)) return 60;
+  if (/gamelog|schedule/.test(u)) return 600;
+  if (/summary/.test(u)) return 900;
+  if (/roster|depthchart/.test(u)) return 21600;
+  return 86400;
+}
+
+const json = (status, obj) => new Response(JSON.stringify(obj), {
+  status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+});
+
+export async function onRequestGet({ request }) {
+  const u = new URL(request.url).searchParams.get('u');
+  if (!u || !ALLOWED.test(u)) return json(400, { error: 'URL not allowed' });
+  const ttl = ttlFor(u);
+  let up;
+  try {
+    up = await fetch(u, {
+      headers: { 'user-agent': 'Mozilla/5.0 (CourtsideEdge stats viewer)' },
+      cf: { cacheTtl: ttl, cacheEverything: true },
+    });
+  } catch (e) {
+    return json(502, { error: `Upstream fetch failed: ${e.message}` });
+  }
+  if (!up.ok) return json(502, { error: `Upstream returned ${up.status} for ${u}` });
+  return new Response(up.body, {
+    status: 200,
+    headers: {
+      'content-type': up.headers.get('content-type') || 'application/octet-stream',
+      'cache-control': `public, max-age=${Math.min(ttl, 60)}`,
+    },
+  });
+}
