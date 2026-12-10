@@ -1,0 +1,16 @@
+# OS clutter
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Logs and local scratch
+*.log
+*.tmp
+
+# Local Claude Code settings (personal)
+.claude/settings.local.json
+
+# Secrets, never commit
+.env
+*.pem
+*.key

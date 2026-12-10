@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Courtside Edge — NBA Stats for Smarter Parlays</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">CE</span>
+      <div>
+        <div class="brand-name">Courtside Edge</div>
+        <div class="brand-sub" id="season-label">NBA stats for smarter parlays</div>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="teams" role="tab">Teams &amp; Rosters<small>LeBron's Desk</small></button>
+      <button class="tab" data-tab="player" role="tab">Player Form<small>Kobe's Film Room</small></button>
+      <button class="tab" data-tab="h2h" role="tab">Head-to-Head<small>Bird's Matchups</small></button>
+      <button class="tab" data-tab="injuries" role="tab">Injury Report<small>Magic's Watch</small></button>
+      <button class="tab" data-tab="banned" role="tab">🚫 Banned List<small>MJ's Grudge List</small></button>    </nav>
+  </header>
+
+  <main>
+    <!-- TEAMS -->
+    <section class="panel active" id="tab-teams">
+      <div class="agent-banner" data-agent="lebron"></div>
+      <div id="team-grid" class="team-grid"></div>
+      <div id="roster-view" class="hidden"></div>
+    </section>
+
+    <!-- PLAYER -->
+    <section class="panel" id="tab-player">
+      <div class="agent-banner" data-agent="kobe"></div>
+      <div class="controls">
+        <label>Team <select id="pl-team"></select></label>
+        <label>Player <select id="pl-player"><option value="">Pick a team first</option></select></label>
+        <div class="seg" id="pl-n">
+          <button data-n="5" class="on">Last 5</button>
+          <button data-n="10">Last 10</button>
+        </div>
+      </div>
+      <div id="player-view"><p class="empty">Pick a player to see their recent games.</p></div>
+    </section>
+
+    <!-- HEAD TO HEAD -->
+    <section class="panel" id="tab-h2h">
+      <div class="agent-banner" data-agent="bird"></div>
+      <div class="controls">
+        <label>Team A <select id="h2h-a"></select></label>
+        <span class="vs">vs</span>
+        <label>Team B <select id="h2h-b"></select></label>
+        <button class="btn" id="h2h-go">Compare</button>
+      </div>
+      <div id="h2h-view"><p class="empty">Pick two teams to compare every game they've played against each other this season.</p></div>
+    </section>
+
+    <!-- INJURIES -->
+    <section class="panel" id="tab-injuries">
+      <div class="agent-banner" data-agent="magic"></div>
+      <div class="report-picker" id="inj-reports"></div>
+      <h3 class="section-title" id="inj-showing">Official NBA injury report</h3>
+      <div class="controls">
+        <label>Team <select id="inj-team"><option value="">All teams</option></select></label>
+        <label>Player <input id="inj-search" type="search" placeholder="Search a name"></label>
+        <div class="chips" id="inj-status"></div>
+        <button class="btn ghost" id="inj-refresh">Refresh now</button>
+      </div>
+      <div id="inj-official"></div>
+      <h3 class="section-title">Injury notes &amp; return timelines <span class="muted">(ESPN / RotoWire)</span></h3>
+      <div id="inj-notes"></div>
+    </section>
+
+    <!-- BANNED LIST -->
+    <section class="panel" id="tab-banned">
+      <div class="agent-banner" data-agent="jordan" data-title="The Banned List · MJ's Grudge List"
+        data-tag="He never forgot a bad night. Neither should your bankroll. Players stay here until they earn their way back."></div>
+      <div class="ban-form">
+        <label class="ban-player">Player
+          <input id="ban-player" list="ban-players" placeholder="Start typing a name…" autocomplete="off">
+          <datalist id="ban-players"></datalist>
+        </label>
+        <label>Banned by <input id="ban-by" placeholder="Your name" maxlength="40"></label>
+        <label class="ban-reason">Why is he banned?
+          <textarea id="ban-reason" rows="2" maxlength="300" placeholder="Went 1-for-12 and sank my 6-leg parlay. Not again."></textarea>
+        </label>
+        <button class="btn ban-btn" id="ban-add">🚫 Ban him</button>
+      </div>
+      <div class="controls">
+        <div class="seg" id="ban-view">
+          <button data-v="active" class="on">In the doghouse</button>
+          <button data-v="redeemed">Redeemed</button>
+        </div>
+        <span class="muted" id="ban-count"></span>
+      </div>
+      <div id="ban-list"></div>
+      <p class="muted">Your list is saved in this browser on this computer only, so nobody else sees it.
+        "Since the ban" compares his games after you banned him with his season averages.</p>
+    </section>
+
+  </main>
+
+  <footer class="footer">
+    Data: ESPN public feeds and the official NBA injury report. Stats can lag a few minutes after games end.
+    For information only. Past results don't guarantee future performance. Bet responsibly. 21+. If gambling stops being fun, call 1-800-GAMBLER.
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

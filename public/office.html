@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Office — Courtside Edge HQ</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="office.css">
+</head>
+<body class="office-body">
+  <header class="topbar office-top">
+    <div class="brand">
+      <span class="brand-mark">CE</span>
+      <div>
+        <div class="brand-name">The Office</div>
+        <div class="brand-sub">Courtside Edge HQ · the agents on the floor</div>
+      </div>
+    </div>
+    <div class="office-clock" id="clock"></div>
+    <a class="btn ghost" href="/">← Back to the site</a>
+  </header>
+
+  <main class="office-main">
+    <div class="office-wrap">
+      <div class="office-stage" id="stage">
+        <div class="stage-inner" id="stage-inner">
+          <div class="court" id="court"></div>
+        </div>
+      </div>
+      <aside class="agent-panel" id="panel"></aside>
+    </div>
+    <div class="office-strip" id="strip"></div>
+    <p class="muted office-foot">Click an agent to see his role and what he's working on. Statuses refresh every 2 minutes.
+      Full role prompts are in the <code>agents</code> folder.</p>
+  </main>
+
+  <script type="module" src="office.js"></script>
+</body>
+</html>

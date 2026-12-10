@@ -1,0 +1,33 @@
+# Courtside Edge: NBA stats for smarter parlays
+
+## Start it
+Double-click **`start.bat`**. It opens http://localhost:8080 and starts the local server (close the window to stop).
+No installs needed. The server is plain Windows PowerShell (`serve.ps1`).
+
+## Tabs
+| Tab | Agent | What it does |
+|---|---|---|
+| Teams & Rosters | LeBron James | All 30 teams → roster split into Guards / Forwards / Centers (ESPN's listings). ★ = started the last game, ☆ = depth-chart starter who didn't start it |
+| Player Form | Kobe Bryant | Last 5 or last 10 games: every game's full box line, averages vs season, prop-line hit-rate checker |
+| Head-to-Head | Larry Bird | Every meeting between two teams this season: scores, team stats per game, player stats per game + average |
+| Injury Report | Magic Johnson | Laid out like nba.com: every 15-minute official report for the day as a button grid (newest auto-selected, re-checked every 5 min), plus earlier days. Out / Doubtful / Questionable / Probable / Available + reason, plus injury notes and return dates |
+| 🚫 Banned List | Michael Jordan | Your grudge list: ban a player with your name and the reason. Tracks his games since the ban to see if he's redeemed himself. Banned players get a 🚫 across the site. Saved in your browser only |
+
+## The Office (just for you, not on the site)
+Double-click **`office.bat`** (or open http://localhost:8080/office.html while the site is running).
+The six agents work at desks on an NBA court in their team jerseys: Jordan (Bulls #23) at center court with his six
+trophies, LeBron (Heat #6), Kobe (Lakers #24), Bird (Celtics #33), Magic (Lakers #32) and Kareem (Bucks #33, with goggles and the
+server rack). Speech bubbles show what each one is doing live (today's slate, the latest injury report, data-feed health, the last
+player and matchup you looked at). MJ's grudge board shows your Banned List. Click an agent for his role and a link to his tab.
+
+## Agents (`agents/`)
+Detailed role prompts, written as Claude Code subagent files:
+`michael-jordan-slate-director` (lead), `lebron-james-rosters`, `kobe-bryant-player-form`, `larry-bird-head-to-head`,
+`magic-johnson-injury-report`, `kareem-abdul-jabbar-data-integrity`.
+To use them as Claude Code subagents, copy them into `.claude/agents/`.
+
+## Data
+ESPN public feeds (teams, rosters, depth charts, schedules, box scores, game logs, injury notes) and the official NBA injury
+report PDFs (`ak-static.cms.nba.com`). The server caches these: injuries 5 min, game logs 10 min, rosters 6 h.
+
+For information only. Bet responsibly. 21+. 1-800-GAMBLER.

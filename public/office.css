@@ -1,0 +1,93 @@
+/* The Office: the agents' HQ, set on an NBA court. Uses the colour variables from styles.css. */
+.office-top { justify-content: space-between; }
+.office-clock { color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; }
+.office-main { max-width: 1400px; margin: 0 auto; padding: 18px 24px 30px; }
+.office-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+@media (max-width: 1100px) { .office-wrap { grid-template-columns: 1fr; } }
+
+/* Arena */
+.office-stage { position: relative; overflow: hidden; border-radius: 16px; border: 1px solid var(--line);
+  background:
+    radial-gradient(ellipse 30% 40% at 20% 0%, rgba(255,240,200,.16), transparent 70%),
+    radial-gradient(ellipse 30% 40% at 80% 0%, rgba(255,240,200,.16), transparent 70%),
+    radial-gradient(ellipse 60% 50% at 50% 70%, rgba(245,165,36,.10), transparent 70%),
+    linear-gradient(#07090d, #0f141c 55%, #0b0e13); }
+.stage-inner { position: absolute; left: 0; top: 0; width: 1000px; height: 570px; transform-origin: 0 0; perspective: 1500px; perspective-origin: 50% 0%; }
+
+/* Court plane */
+.court { position: absolute; left: 30px; top: 120px; width: 940px; height: 500px; transform-origin: 50% 50%;
+  transform: rotateX(56deg); transform-style: preserve-3d; border-radius: 4px;
+  background:
+    linear-gradient(180deg, rgba(0,0,0,.25), rgba(255,255,255,.05) 40%, rgba(0,0,0,.2)),
+    repeating-linear-gradient(90deg, #c99862 0 21px, #b9864f 21px 22px, #cf9f69 22px 45px, #b4824c 45px 46px, #c59360 46px 70px, #b88550 70px 71px);
+  box-shadow: 0 0 0 14px #1d2a44, 0 0 0 16px #2c3e63, 0 40px 80px rgba(0,0,0,.6); }
+.court-lines { position: absolute; inset: 0; }
+
+/* Things standing on the court */
+.station { position: absolute; width: 0; height: 0; transform-style: preserve-3d; }
+.station .spot { position: absolute; width: 190px; height: 90px; left: -95px; top: -45px; border-radius: 50%;
+  background: radial-gradient(rgba(0,0,0,.45), transparent 70%); pointer-events: none; }
+.station .ring { position: absolute; width: 200px; height: 200px; left: -100px; top: -100px; border-radius: 50%;
+  border: 5px solid var(--ring, var(--accent)); box-shadow: 0 0 30px var(--ring, var(--accent)); opacity: 0; transition: opacity .2s; pointer-events: none; }
+.station.selected .ring { opacity: .9; animation: pulse 1.8s ease-in-out infinite; }
+@keyframes pulse { 50% { transform: scale(1.08); opacity: .5; } }
+.upright { position: absolute; bottom: 0; left: 0; transform: translateX(-50%) rotateX(-56deg); transform-origin: 50% 100%; cursor: pointer; }
+.upright svg { display: block; overflow: visible; }
+.agent .upright svg { animation: bob 3.2s ease-in-out infinite; transform-origin: 50% 100%; }
+.agent:nth-child(2n) .upright svg { animation-delay: -1.1s; }
+.agent:nth-child(3n) .upright svg { animation-delay: -2s; }
+@keyframes bob { 50% { transform: translateY(-2px); } }
+.agent .upright:hover svg { filter: drop-shadow(0 0 10px rgba(255,207,112,.7)); }
+.station.selected .upright svg { filter: drop-shadow(0 0 12px var(--ring)); }
+.blink { animation: blink 1.4s steps(2, start) infinite; }
+.blink.b2 { animation-duration: .9s; }
+.blink.b3 { animation-duration: 2.1s; }
+@keyframes blink { to { opacity: .15; } }
+
+/* Speech bubbles */
+.bubble { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); white-space: nowrap;
+  background: #fff; color: #111; font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 10px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.4); pointer-events: none; max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
+.bubble::after { content: ""; position: absolute; top: 100%; left: 50%; margin-left: -6px; border: 6px solid transparent; border-top-color: #fff; }
+.bubble.warn { background: #ffe1a6; }
+.bubble.warn::after { border-top-color: #ffe1a6; }
+
+/* Grudge board */
+.board { width: 190px; background: #a87842; border: 7px solid #5a3b22; border-radius: 6px; padding: 6px; box-shadow: 0 8px 20px rgba(0,0,0,.4);
+  background-image: radial-gradient(rgba(0,0,0,.12) 1px, transparent 1.5px); background-size: 6px 6px; }
+.board-title { background: #fff; color: #b3261e; font: 900 11px/1.2 Impact, "Arial Black", sans-serif; letter-spacing: .06em; text-align: center; padding: 3px; transform: rotate(-1.5deg); }
+.board-notes { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 6px; min-height: 60px; }
+.note { background: #ffe873; color: #222; font-size: 10px; font-weight: 700; padding: 4px; line-height: 1.15; box-shadow: 1px 2px 3px rgba(0,0,0,.3); transform: rotate(-2deg); overflow: hidden; }
+.note:nth-child(2n) { background: #ffb3c7; transform: rotate(2deg); }
+.note:nth-child(3n) { background: #b8f0c0; }
+.note s { color: #b3261e; }
+.board-count { color: #fff; font-size: 10.5px; font-weight: 700; text-align: center; margin-top: 5px; text-shadow: 0 1px 2px #000; }
+.board-legs { display: flex; justify-content: space-between; padding: 0 20px; }
+.board-legs span { width: 6px; height: 30px; background: #3d2814; }
+
+/* Side panel */
+.agent-panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; position: sticky; top: 80px; }
+.ap-head { padding: 18px; display: flex; gap: 14px; align-items: center; background: linear-gradient(120deg, var(--jc), var(--card) 75%); }
+.ap-head svg { flex: none; filter: drop-shadow(0 6px 10px rgba(0,0,0,.4)); }
+.ap-name { font-size: 22px; font-weight: 900; line-height: 1.1; }
+.ap-title { color: var(--accent2); font-weight: 700; font-size: 13px; margin-top: 3px; }
+.ap-wear { font-size: 12px; opacity: .85; margin-top: 4px; }
+.ap-body { padding: 4px 18px 18px; }
+.ap-body h4 { margin: 14px 0 6px; font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.ap-tag { font-style: italic; line-height: 1.5; }
+.ap-status { background: var(--bg2); border: 1px solid var(--line); border-left: 3px solid var(--good); border-radius: 8px; padding: 9px 11px; line-height: 1.5; }
+.ap-status.warn { border-left-color: var(--warn); }
+.ap-body ul { margin: 0; padding-left: 18px; line-height: 1.6; }
+.ap-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.ap-actions .btn { text-align: center; text-decoration: none; }
+.ap-file { color: var(--muted); font-size: 11.5px; }
+
+/* Roll call strip */
+.office-strip { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-top: 14px; }
+@media (max-width: 900px) { .office-strip { grid-template-columns: repeat(3, 1fr); } }
+.strip-btn { display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 8px 10px; color: var(--text); font: inherit; cursor: pointer; text-align: left; border-bottom: 3px solid var(--jc); }
+.strip-btn.on { background: var(--card2); border-color: var(--accent); }
+.strip-btn .sn { font-weight: 700; font-size: 13px; }
+.strip-btn .st { color: var(--muted); font-size: 11px; }
+.office-foot { margin-top: 14px; font-size: 12.5px; }

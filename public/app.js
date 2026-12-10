@@ -1,0 +1,904 @@
+// Courtside Edge — front end. All upstream data goes through the local server's /api/proxy (cached).
+import { AGENTS } from './agents.js';
+
+const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
+const ESPN_WEB = 'https://site.web.api.espn.com/apis';
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build';
+const POSITIONS = ['G', 'F', 'C'];
+const POS_NAMES = { G: 'Guards', F: 'Forwards', C: 'Centers' };
+const POS_SINGLE = { G: 'Guard', F: 'Forward', C: 'Center' };
+const INJ_STATUSES = ['Out', 'Doubtful', 'Questionable', 'Probable', 'Available'];
+const INJ_REFRESH_MS = 5 * 60 * 1000;
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const proxy = u => `/api/proxy?u=${encodeURIComponent(u)}`;
+const loading = msg => `<div class="loading">${esc(msg)}</div>`;
+const errBox = e => `<div class="error">Couldn't load data: ${esc(e.message || e)}. Check your connection and that the local server is running, then try again.</div>`;
+const fmt1 = n => (Number.isFinite(n) ? n.toFixed(1) : '–');
+const pct = (m, a) => (a ? ((m / a) * 100).toFixed(1) + '%' : '–');
+const headshot = id => `https://a.espncdn.com/i/headshots/nba/players/full/${id}.png`;
+const fmtDate = d => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+async function getJSON(u) {
+  const r = await fetch(proxy(u));
+  if (!r.ok) {
+    let m = `${r.status} ${r.statusText}`;
+    try { m = (await r.json()).error || m; } catch { }
+    throw new Error(m);
+  }
+  return r.json();
+}
+
+// ---------------------------------------------------------------- agent banners (agent data lives in agents.js)
+function renderBanners() {
+  $$('.agent-banner').forEach(el => {
+    const a = AGENTS.find(x => x.id === el.dataset.agent);
+    el.innerHTML = `<div class="num">#${a.num}</div><div><div class="who">${esc(a.name)} <span class="muted">· ${esc(el.dataset.title || a.title)}</span></div>
+      <div class="quote">${esc(el.dataset.tag || a.tag)}</div></div>`;
+  });
+}
+
+// Small notes the Office page reads to show what each agent last worked on (this browser only).
+const officeNote = (key, value) => { try { localStorage.setItem(`courtside-edge.office.${key}`, JSON.stringify({ ...value, at: Date.now() })); } catch { } };
+
+// ---------------------------------------------------------------- tabs
+function showTab(name) {
+  $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  $$('.panel').forEach(p => p.classList.toggle('active', p.id === `tab-${name}`));
+  if (name === 'injuries' && !S.injLoadedAt) loadInjuries();
+  if (name === 'banned') { renderBanned(); loadPlayerIndex(); }
+  window.scrollTo({ top: 0 });
+}
+$$('.tab').forEach(t => t.onclick = () => showTab(t.dataset.tab));
+
+// ---------------------------------------------------------------- shared data
+const S = { teams: [], teamById: {}, rosters: {}, gamelogs: {}, nGames: 5, propStat: 'PTS', propLine: null, h2hStat: 'PTS', h2h: null,
+  injStatus: new Set(INJ_STATUSES), injOfficial: null, injNotes: null, injReport: null, injLoadedAt: 0,
+  injDate: null, injList: null, injParsed: {}, injFollowLatest: true };
+
+async function loadTeams() {
+  const d = await getJSON(`${ESPN}/teams`);
+  S.teams = d.sports[0].leagues[0].teams.map(x => x.team).filter(t => t.isActive !== false).map(t => ({
+    id: String(t.id), abbr: t.abbreviation, name: t.displayName, short: t.shortDisplayName,
+    color: '#' + (t.color || '444444'), logo: t.logos?.[0]?.href,
+  })).sort((a, b) => a.name.localeCompare(b.name));
+  S.teams.forEach(t => S.teamById[t.id] = t);
+}
+
+const teamOptions = (sel) => S.teams.map(t => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+
+// Roster positions are ESPN's own G / F / C. The depth chart is only used to order players
+// within a column and to spot depth-chart starters who didn't start the last game (☆).
+async function loadRoster(teamId) {
+  if (S.rosters[teamId]) return S.rosters[teamId];
+  const [r, dc, last] = await Promise.all([
+    getJSON(`${ESPN}/teams/${teamId}/roster`),
+    getJSON(`${ESPN_WEB}/site/v2/sports/basketball/nba/teams/${teamId}/depthcharts`).catch(() => null),
+    loadLastStarters(teamId).catch(() => null),
+  ]);
+  const ranks = {};
+  const posMap = dc?.depthchart?.[0]?.positions || {};
+  for (const key of ['pg', 'sg', 'sf', 'pf', 'c']) {
+    (posMap[key]?.athletes || []).forEach((a, i) => (ranks[a.id] ||= []).push({ pos: key.toUpperCase(), idx: i }));
+  }
+  const players = (r.athletes || []).map(a => {
+    const rk = (ranks[a.id] || []).sort((x, y) => x.idx - y.idx);
+    const espnPos = a.position?.abbreviation || '';
+    const pos = POSITIONS.includes(espnPos) ? espnPos : POSITIONS.find(p => espnPos.startsWith(p)) || null;
+    return {
+      id: String(a.id), name: a.displayName, jersey: a.jersey, pos, depth: rk[0]?.idx ?? 99, espnPos,
+      height: a.displayHeight, weight: a.displayWeight, age: a.age, exp: a.experience?.years,
+      headshot: a.headshot?.href || headshot(a.id), injury: a.injuries?.[0]?.status || null, teamId: String(teamId),
+      startedLast: !!last?.ids.has(String(a.id)), depthStarter: rk[0]?.idx === 0,
+    };
+  }).sort((a, b) => b.startedLast - a.startedLast || a.depth - b.depth || a.name.localeCompare(b.name));
+  const out = { players, info: dc?.team || null, last };
+  S.rosters[teamId] = out;
+  return out;
+}
+
+// Who started the team's most recent completed game (from that game's box score).
+async function loadLastStarters(teamId) {
+  const sch = await getJSON(`${ESPN}/teams/${teamId}/schedule`);
+  const ev = (sch.events || []).filter(e => e.competitions?.[0]?.status?.type?.completed).sort((x, y) => new Date(y.date) - new Date(x.date))[0];
+  if (!ev) return null;
+  const sum = await getJSON(`${ESPN}/summary?event=${ev.id}`);
+  const opp = ev.competitions[0].competitors.find(c => String(c.team.id) !== String(teamId));
+  const ids = new Set(boxPlayers(sum, String(teamId)).filter(p => p.starter).map(p => p.id));
+  return { ids, date: new Date(ev.date), opp: opp?.team?.abbreviation, home: opp?.homeAway === 'away' };
+}
+
+const starterMark = pl => pl.startedLast ? '<span class="star" title="Started the team\'s last game">★</span>'
+  : pl.depthStarter ? '<span class="star hollow" title="Listed as a starter on the depth chart, but did not start the last game">☆</span>' : '';
+
+function injBadge(status) {
+  if (!status) return '';
+  const s = status.toLowerCase();
+  const cls = s.startsWith('out') ? 'b-out' : s.startsWith('doubt') ? 'b-doubtful' : s.startsWith('quest') ? 'b-questionable'
+    : s.startsWith('prob') ? 'b-probable' : s.startsWith('avail') ? 'b-available' : s.includes('day') ? 'b-dtd' : 'b-other';
+  return `<span class="badge ${cls}">${esc(status)}</span>`;
+}
+
+// ---------------------------------------------------------------- TEAMS tab (LeBron)
+function renderTeamGrid() {
+  $('#team-grid').innerHTML = S.teams.map(t => `
+    <button class="team-card" style="--tc:${t.color}" data-team="${t.id}">
+      <img src="${t.logo}" alt="" loading="lazy"><div><div class="nm">${esc(t.name)}</div><div class="ab">${t.abbr}</div></div>
+    </button>`).join('');
+  $$('#team-grid .team-card').forEach(b => b.onclick = () => openRoster(b.dataset.team));
+}
+
+async function openRoster(teamId) {
+  S.openTeam = teamId;
+  const t = S.teamById[teamId];
+  const view = $('#roster-view');
+  $('#team-grid').classList.add('hidden');
+  view.classList.remove('hidden');
+  view.innerHTML = loading(`Loading the ${t.name} roster…`);
+  try {
+    const { players, info, last } = await loadRoster(teamId);
+    const cols = POSITIONS.map(p => ({ p, list: players.filter(x => x.pos === p) }));
+    const unlisted = players.filter(x => !x.pos);
+    const card = pl => `
+      <button class="p-card" data-player="${pl.id}">
+        <img src="${pl.headshot}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+        <div><div class="pn">${starterMark(pl)}${esc(pl.name)} ${banMark(pl.id, pl.name)}${injBadge(pl.injury)}</div>
+        <div class="ps">#${esc(pl.jersey ?? '–')} · ${esc(pl.height ?? '')} · ${esc(pl.weight ?? '')}</div></div>
+      </button>`;
+    view.innerHTML = `
+      <div class="roster-head" style="--tc:${t.color}">
+        <img src="${t.logo}" alt="">
+        <div><h2>${esc(t.name)}</h2>
+          <div class="meta">${info ? `${esc(info.recordSummary || '')} · ${esc(info.standingSummary || '')}` : ''} · ${players.length} players</div></div>
+        <div class="actions">
+          <button class="btn ghost" id="r-back">← All teams</button>
+          <button class="btn ghost" id="r-h2h">Head-to-head</button>
+          <button class="btn ghost" id="r-inj">Injuries</button>
+        </div>
+      </div>
+      <div class="pos-columns">
+        ${cols.map(c => `<div class="pos-col"><h4>${c.p} <span>${POS_NAMES[c.p]}</span></h4>${c.list.map(card).join('') || '<div class="muted">—</div>'}</div>`).join('')}
+      </div>
+      ${unlisted.length ? `<h3 class="section-title">No position listed</h3>
+        <div class="pos-columns">${unlisted.map(pl => `<div>${card(pl)}</div>`).join('')}</div>` : ''}
+      <p class="muted"><span class="star">★</span> Started the last game${last ? ` (${fmtDate(last.date)} ${last.home ? 'vs' : '@'} ${esc(last.opp)})` : ''}
+        &nbsp;·&nbsp; <span class="star hollow">☆</span> Depth-chart starter who didn't start that game (rest, injury, or a lineup change)
+        <br>Positions are ESPN's roster listings (Guard / Forward / Center). Click a player to see recent games.</p>`;
+    $('#r-back').onclick = () => { view.classList.add('hidden'); $('#team-grid').classList.remove('hidden'); };
+    $('#r-h2h').onclick = () => { $('#h2h-a').value = teamId; showTab('h2h'); };
+    $('#r-inj').onclick = () => { $('#inj-team').value = t.name; showTab('injuries'); renderInjuries(); };
+    $$('#roster-view .p-card').forEach(b => b.onclick = () => openPlayer(teamId, b.dataset.player));
+  } catch (e) { view.innerHTML = errBox(e) + `<p><button class="btn ghost" onclick="location.reload()">Reload</button></p>`; }
+}
+
+// ---------------------------------------------------------------- PLAYER tab (Kobe)
+const STAT_DEFS = {
+  PTS: g => g.pts, REB: g => g.reb, AST: g => g.ast, '3PM': g => g.tpm, STL: g => g.stl, BLK: g => g.blk, TO: g => g.to,
+  PRA: g => g.pts + g.reb + g.ast, PR: g => g.pts + g.reb, PA: g => g.pts + g.ast, RA: g => g.reb + g.ast, MIN: g => g.min,
+};
+
+async function loadGamelog(pid) {
+  if (S.gamelogs[pid]) return S.gamelogs[pid];
+  const d = await getJSON(`${ESPN_WEB}/common/v3/sports/basketball/nba/athletes/${pid}/gamelog`);
+  const L = d.labels || [];
+  const games = [], seen = new Set();
+  for (const st of d.seasonTypes || []) {
+    if (/preseason/i.test(st.displayName || '')) continue;
+    for (const cat of st.categories || []) for (const ev of cat.events || []) {
+      if (seen.has(ev.eventId)) continue;
+      const meta = d.events?.[ev.eventId];
+      if (!meta || !ev.stats) continue;
+      seen.add(ev.eventId);
+      const v = Object.fromEntries(L.map((l, i) => [l, ev.stats[i]]));
+      const mk = s => String(s || '0-0').split('-').map(Number);
+      const [fgm, fga] = mk(v.FG), [tpm, tpa] = mk(v['3PT']), [ftm, fta] = mk(v.FT);
+      games.push({
+        id: ev.eventId, date: new Date(meta.gameDate), opp: meta.opponent?.abbreviation, oppLogo: meta.opponent?.logo,
+        atVs: meta.atVs, result: meta.gameResult, score: meta.score, note: meta.eventNote || '', season: st.displayName,
+        min: +v.MIN || 0, pts: +v.PTS || 0, reb: +v.REB || 0, ast: +v.AST || 0, stl: +v.STL || 0, blk: +v.BLK || 0,
+        to: +v.TO || 0, pf: +v.PF || 0, fgm, fga, tpm, tpa, ftm, fta,
+      });
+    }
+  }
+  games.sort((a, b) => b.date - a.date);
+  S.gamelogs[pid] = games;
+  return games;
+}
+
+const avg = (games, f) => games.length ? games.reduce((s, g) => s + f(g), 0) / games.length : NaN;
+
+async function openPlayer(teamId, playerId) {
+  showTab('player');
+  $('#pl-team').value = teamId;
+  await fillPlayerSelect(teamId);
+  $('#pl-player').value = playerId;
+  S.propLine = null;
+  renderPlayer();
+}
+
+async function fillPlayerSelect(teamId) {
+  const sel = $('#pl-player');
+  if (!teamId) { sel.innerHTML = '<option value="">Pick a team first</option>'; return; }
+  sel.innerHTML = '<option>Loading…</option>';
+  const { players } = await loadRoster(teamId);
+  const groups = [...POSITIONS, null].map(p => {
+    const list = players.filter(x => x.pos === p);
+    if (!list.length) return '';
+    return `<optgroup label="${p ? POS_NAMES[p] : 'Other'}">${list.map(x => `<option value="${x.id}">${x.startedLast ? '★ ' : ''}${Ban.active(x.id, x.name) ? '🚫 ' : ''}${esc(x.name)}${x.injury ? ` (${esc(x.injury)})` : ''}</option>`).join('')}</optgroup>`;
+  }).join('');
+  sel.innerHTML = `<option value="">Select a player</option>${groups}`;
+}
+
+async function renderPlayer() {
+  const teamId = $('#pl-team').value, pid = $('#pl-player').value;
+  const view = $('#player-view');
+  if (!pid) { view.innerHTML = '<p class="empty">Pick a player to see their recent games.</p>'; return; }
+  const t = S.teamById[teamId];
+  const pl = (await loadRoster(teamId)).players.find(x => x.id === pid)
+    || { id: pid, name: 'Player', headshot: headshot(pid), espnPos: '' };   // e.g. traded since a head-to-head game
+  view.innerHTML = loading(`Pulling ${pl.name}'s game log…`);
+  let all;
+  try { all = await loadGamelog(pid); } catch (e) { view.innerHTML = errBox(e); return; }
+  const n = S.nGames;
+  const games = all.slice(0, n);
+  S.currentPlayer = { pl, t };
+  const ban = Ban.active(pl.id, pl.name);
+  const head = `
+    <div class="player-head" style="--tc:${t.color}">
+      <img class="hs" src="${pl.headshot}" alt="" onerror="this.style.visibility='hidden'">
+      <div><h2>${starterMark(pl)}${esc(pl.name)} ${banMark(pl.id, pl.name)}${injBadge(pl.injury)}</h2>
+        <div class="meta">${esc(t.name)} · #${esc(pl.jersey ?? '–')} · ${pl.pos ? POS_SINGLE[pl.pos] : esc(pl.espnPos)}</div>
+        <div class="meta">${esc(pl.height ?? '')} · ${esc(pl.weight ?? '')}${pl.age ? ` · Age ${pl.age}` : ''}${pl.exp != null ? ` · ${pl.exp ? pl.exp + ' yrs exp' : 'Rookie'}` : ''}</div>
+        ${ban ? `<div class="ban-note">🚫 On your banned list since ${new Date(ban.bannedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}: “${esc(ban.reason)}”</div>` : ''}
+      </div>
+      <div class="ph-actions">${ban ? '<button class="btn ghost" id="pl-ban-view">View banned list</button>'
+        : '<button class="btn ghost" id="pl-ban">🚫 Ban him</button>'}</div>
+    </div>`;
+  if (!games.length) { view.innerHTML = head + '<p class="empty">No regular-season or playoff games logged yet this season.</p>'; return; }
+
+  const kpi = (label, f, digits = 1) => {
+    const a = avg(games, f), s = avg(all, f);
+    return `<div class="kpi"><div class="k">${label} · avg</div><div class="v">${Number.isFinite(a) ? a.toFixed(digits) : '–'}</div>
+      <div class="s">Season ${Number.isFinite(s) ? s.toFixed(digits) : '–'} <span style="color:${a >= s ? 'var(--good)' : 'var(--bad)'}">${a >= s ? '▲' : '▼'}</span></div>
+      <div class="per" title="Each game, newest first">${games.map(g => `<span>${f(g)}</span>`).join('')}</div></div>`;
+  };
+  const sumF = k => games.reduce((s, g) => s + g[k], 0);
+  const kpis = `<div class="kpis">
+    ${kpi('Points', g => g.pts)}${kpi('Rebounds', g => g.reb)}${kpi('Assists', g => g.ast)}${kpi('3PM', g => g.tpm)}
+    ${kpi('PRA', STAT_DEFS.PRA)}${kpi('Minutes', g => g.min)}
+    <div class="kpi"><div class="k">FG% / 3P%</div><div class="v" style="font-size:17px">${pct(sumF('fgm'), sumF('fga'))}</div><div class="s">3P ${pct(sumF('tpm'), sumF('tpa'))}</div>
+      <div class="per" title="FG% each game, newest first">${games.map(g => `<span>${g.fga ? Math.round(g.fgm / g.fga * 100) : '–'}</span>`).join('')}</div></div>
+  </div>
+  <p class="muted" style="margin:-6px 0 14px">Small numbers under each average = that stat in each game, newest first. Full box line for every game is in the table below.</p>`;
+
+  // Prop line checker
+  const f = STAT_DEFS[S.propStat];
+  if (S.propLine == null) S.propLine = Math.max(0.5, Math.round(avg(games, f)) - 0.5);
+  const line = S.propLine;
+  const vals = games.map(f);
+  const overs = vals.filter(v => v > line).length;
+  const max = Math.max(line, ...vals, 1) * 1.1;
+  const chrono = [...games].reverse();
+  const prop = `<div class="prop-box">
+    <h3>Prop line check · last ${games.length}</h3>
+    <div class="controls" style="margin-bottom:6px">
+      <label>Stat <select id="prop-stat">${Object.keys(STAT_DEFS).map(k => `<option ${k === S.propStat ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+      <label>Line <input id="prop-line" type="number" step="0.5" min="0" value="${line}"></label>
+    </div>
+    <div class="prop-result">Over <b>${line}</b> ${esc(S.propStat)} in <b class="${overs / games.length >= 0.6 ? 'win' : overs / games.length <= 0.4 ? 'loss' : ''}">${overs} of ${games.length}</b> games
+      (${Math.round(overs / games.length * 100)}%) · average ${fmt1(avg(games, f))} · season ${fmt1(avg(all, f))}</div>
+    <div class="bars">
+      ${chrono.map(g => { const v = f(g); return `<div class="bar ${v > line ? 'over' : 'under'}" title="${fmtDate(g.date)} ${g.atVs} ${g.opp}: ${v}">
+        <div class="val">${v}</div><div class="fill" style="height:${v / max * 100}%"></div></div>`; }).join('')}
+      <div class="line-mark" style="bottom:${line / max * 100}%"><span>${line}</span></div>
+    </div>
+    <div class="bar-labels">${chrono.map(g => `<span>${g.atVs === '@' ? '@' : ''}${esc(g.opp)}<br>${fmtDate(g.date)}</span>`).join('')}</div>
+  </div>`;
+
+  const seasonPts = avg(all, g => g.pts);
+  const rows = games.map(g => `<tr>
+    <td class="l">${fmtDate(g.date)}</td><td class="l">${g.atVs} ${esc(g.opp)}</td>
+    <td class="l"><span class="${g.result === 'W' ? 'win' : 'loss'}">${esc(g.result)}</span> ${esc(g.score)}</td>
+    <td>${g.min}</td><td class="${g.pts >= seasonPts * 1.2 ? 'hot' : g.pts <= seasonPts * 0.8 ? 'cold' : ''}">${g.pts}</td>
+    <td>${g.reb}</td><td>${g.ast}</td><td>${g.pts + g.reb + g.ast}</td>
+    <td>${g.fgm}-${g.fga}</td><td class="muted">${pct(g.fgm, g.fga)}</td><td>${g.tpm}-${g.tpa}</td><td class="muted">${pct(g.tpm, g.tpa)}</td>
+    <td>${g.ftm}-${g.fta}</td><td class="muted">${pct(g.ftm, g.fta)}</td>
+    <td>${g.stl}</td><td>${g.blk}</td><td>${g.to}</td><td>${g.pf}</td>
+    <td class="l muted">${esc(g.note)}</td></tr>`).join('');
+  const A = k => fmt1(avg(games, x => x[k]));
+  const table = `<div class="table-wrap"><table>
+    <thead><tr><th class="l">Date</th><th class="l">Opp</th><th class="l">Result</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>PRA</th>
+      <th>FG</th><th>FG%</th><th>3PT</th><th>3P%</th><th>FT</th><th>FT%</th><th>STL</th><th>BLK</th><th>TO</th><th>PF</th><th class="l">Note</th></tr></thead>
+    <tbody>${rows}
+      <tr class="avg"><td class="l" colspan="3">Average (last ${games.length})</td><td>${A('min')}</td><td>${A('pts')}</td><td>${A('reb')}</td><td>${A('ast')}</td>
+      <td>${fmt1(avg(games, STAT_DEFS.PRA))}</td><td>${A('fgm')}-${A('fga')}</td><td>${pct(sumF('fgm'), sumF('fga'))}</td>
+      <td>${A('tpm')}-${A('tpa')}</td><td>${pct(sumF('tpm'), sumF('tpa'))}</td><td>${A('ftm')}-${A('fta')}</td><td>${pct(sumF('ftm'), sumF('fta'))}</td>
+      <td>${A('stl')}</td><td>${A('blk')}</td><td>${A('to')}</td><td>${A('pf')}</td><td></td></tr>
+    </tbody></table></div>
+    <p class="muted">Games the player sat out (DNP / inactive) aren't in the log. Green points = 20%+ above his season average; red = 20%+ below.</p>`;
+
+  view.innerHTML = head + kpis + prop + table;
+  officeNote('kobe', { player: pl.name, team: t.abbr, n: games.length, pts: +fmt1(avg(games, g => g.pts)), seasonPts: +fmt1(avg(all, g => g.pts)) });
+  $('#prop-stat').onchange = e => { S.propStat = e.target.value; S.propLine = null; renderPlayer(); };
+  $('#prop-line').onchange = e => { S.propLine = Math.max(0, parseFloat(e.target.value) || 0); renderPlayer(); };
+}
+
+function initPlayerTab() {
+  $('#pl-team').innerHTML = `<option value="">Select a team</option>${teamOptions()}`;
+  $('#pl-team').onchange = async e => { await fillPlayerSelect(e.target.value); renderPlayer(); };
+  $('#pl-player').onchange = () => { S.propLine = null; renderPlayer(); };
+  $('#player-view').addEventListener('click', e => {
+    if (e.target.closest('#pl-ban')) banFromPlayerPage(S.currentPlayer.pl, S.currentPlayer.t);
+    if (e.target.closest('#pl-ban-view')) showTab('banned');
+  });
+  $$('#pl-n button').forEach(b => b.onclick = () => {
+    S.nGames = +b.dataset.n; S.propLine = null;
+    $$('#pl-n button').forEach(x => x.classList.toggle('on', x === b));
+    renderPlayer();
+  });
+}
+
+// ---------------------------------------------------------------- HEAD-TO-HEAD tab (Bird)
+const TEAM_STAT_ROWS = [
+  ['FG', 'Field goals'], ['Field Goal %', 'FG%'], ['3PT', '3-pointers'], ['Three Point %', '3P%'], ['FT', 'Free throws'],
+  ['Free Throw %', 'FT%'], ['Rebounds', 'Rebounds'], ['Offensive Rebounds', 'Off. rebounds'], ['Assists', 'Assists'],
+  ['Steals', 'Steals'], ['Blocks', 'Blocks'], ['Total Turnovers', 'Turnovers'], ['Points in Paint', 'Points in paint'],
+  ['Fast Break Points', 'Fast-break pts'], ['Points Conceded Off Turnovers', 'Pts off turnovers'], ['Largest Lead', 'Largest lead'],
+];
+
+async function runH2H() {
+  const a = $('#h2h-a').value, b = $('#h2h-b').value;
+  const view = $('#h2h-view');
+  if (!a || !b || a === b) { view.innerHTML = '<p class="empty">Pick two different teams.</p>'; return; }
+  const A = S.teamById[a], B = S.teamById[b];
+  view.innerHTML = loading(`Finding every ${A.abbr}–${B.abbr} game this season…`);
+  try {
+    const sch = await getJSON(`${ESPN}/teams/${a}/schedule`);
+    const meets = (sch.events || []).filter(e => e.competitions?.[0]?.competitors?.some(c => String(c.team.id) === b));
+    const done = meets.filter(e => e.competitions[0].status?.type?.completed).sort((x, y) => new Date(x.date) - new Date(y.date));
+    const upcoming = meets.filter(e => !e.competitions[0].status?.type?.completed);
+    const [sums] = await Promise.all([
+      Promise.all(done.map(e => getJSON(`${ESPN}/summary?event=${e.id}`))),
+      Promise.all([loadRoster(a), loadRoster(b)]).catch(() => null),   // for position labels and starter marks
+    ]);
+    S.h2h = { a, b, done, upcoming, sums };
+    renderH2H();
+  } catch (e) { view.innerHTML = errBox(e); }
+}
+
+function boxPlayers(sum, teamId) {
+  const side = sum.boxscore?.players?.find(p => String(p.team.id) === teamId);
+  const st = side?.statistics?.[0];
+  if (!st) return [];
+  const L = st.labels;
+  return st.athletes.map(x => {
+    const v = Object.fromEntries(L.map((l, i) => [l, x.stats?.[i]]));
+    const n = k => +v[k] || 0;
+    const tpm = +(String(v['3PT'] || '0-0').split('-')[0]) || 0;
+    return { id: String(x.athlete.id), name: x.athlete.displayName, pos: x.athlete.position?.abbreviation, starter: x.starter,
+      dnp: x.didNotPlay || !x.stats?.length, reason: x.reason,
+      g: { pts: n('PTS'), reb: n('REB'), ast: n('AST'), tpm, stl: n('STL'), blk: n('BLK'), to: n('TO'), min: n('MIN') } };
+  });
+}
+
+function renderH2H() {
+  const { a, b, done, upcoming, sums } = S.h2h;
+  const A = S.teamById[a], B = S.teamById[b];
+  const view = $('#h2h-view');
+  const upTxt = upcoming.length ? `<div class="upcoming">Still to play: ${upcoming.map(e => {
+    const c = e.competitions[0], home = c.competitors.find(x => x.homeAway === 'home');
+    return `${new Date(e.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} (${String(home.team.id) === a ? 'vs ' + B.abbr : '@ ' + B.abbr})`;
+  }).join(' · ')}</div>` : '';
+  if (!done.length) {
+    view.innerHTML = `<p class="empty">${esc(A.name)} and ${esc(B.name)} haven't played each other yet this season.</p>${upTxt}`;
+    return;
+  }
+
+  // Series + game cards
+  let wa = 0, wb = 0;
+  const cards = done.map((e, i) => {
+    const comps = e.competitions[0].competitors;
+    const ca = comps.find(c => String(c.team.id) === a), cb = comps.find(c => String(c.team.id) === b);
+    const sa = +(ca.score?.value ?? ca.score), sb = +(cb.score?.value ?? cb.score);
+    sa > sb ? wa++ : wb++;
+    const home = ca.homeAway === 'home' ? A : B;
+    const row = (t, s, w) => `<div class="row ${w ? 'w' : 'l'}"><img src="${t.logo}" alt=""> ${esc(t.name)} <span class="sc">${s}</span></div>`;
+    const note = e.competitions[0].notes?.[0]?.headline || '';
+    return `<div class="game-card"><div class="gd">Game ${i + 1} · ${new Date(e.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} · at ${esc(home.short || home.name)}${note ? ' · ' + esc(note) : ''}</div>
+      ${row(A, sa, sa > sb)}${row(B, sb, sb > sa)}<div class="gd" style="margin:6px 0 0">Margin ${Math.abs(sa - sb)} · Total ${sa + sb}</div></div>`;
+  }).join('');
+  const lead = wa === wb ? `Season series tied ${wa}-${wb}` : `${wa > wb ? A.abbr : B.abbr} leads the season series ${Math.max(wa, wb)}-${Math.min(wa, wb)}`;
+  officeNote('bird', { a: A.abbr, b: B.abbr, lead, games: done.length });
+
+  // Team stats table
+  const statOf = (sum, tid, label) => sum.boxscore?.teams?.find(t => String(t.team.id) === tid)?.statistics?.find(s => s.label === label)?.displayValue ?? '–';
+  const scoreOf = (e, tid) => { const c = e.competitions[0].competitors.find(x => String(x.team.id) === tid); return +(c.score?.value ?? c.score); };
+  const avgVal = vals => {
+    if (vals.some(v => /^\d+-\d+$/.test(v))) {
+      const parts = vals.map(v => v.split('-').map(Number));
+      return `${fmt1(parts.reduce((s, p) => s + p[0], 0) / parts.length)}-${fmt1(parts.reduce((s, p) => s + p[1], 0) / parts.length)}`;
+    }
+    const nums = vals.map(parseFloat).filter(Number.isFinite);
+    return nums.length ? fmt1(nums.reduce((s, x) => s + x, 0) / nums.length) : '–';
+  };
+  const multi = done.length > 1;
+  const gHead = done.map((e, i) => `<th colspan="2">Game ${i + 1} · ${fmtDate(new Date(e.date))}</th>`).join('') + (multi ? '<th colspan="2">Average</th>' : '');
+  const sub = done.map(() => `<th>${A.abbr}</th><th>${B.abbr}</th>`).join('') + (multi ? `<th>${A.abbr}</th><th>${B.abbr}</th>` : '');
+  const ptsRow = `<tr><td class="l"><b>Points</b></td>${done.map(e => `<td><b>${scoreOf(e, a)}</b></td><td><b>${scoreOf(e, b)}</b></td>`).join('')}
+    ${multi ? `<td><b>${fmt1(avg(done, e => scoreOf(e, a)))}</b></td><td><b>${fmt1(avg(done, e => scoreOf(e, b)))}</b></td>` : ''}</tr>`;
+  const statRows = TEAM_STAT_ROWS.map(([label, nice]) => {
+    const va = sums.map(s => statOf(s, a, label)), vb = sums.map(s => statOf(s, b, label));
+    if (va.every(v => v === '–')) return '';
+    return `<tr><td class="l">${nice}</td>${va.map((v, i) => `<td>${esc(v)}</td><td>${esc(vb[i])}</td>`).join('')}
+      ${multi ? `<td>${avgVal(va.filter(v => v !== '–'))}</td><td>${avgVal(vb.filter(v => v !== '–'))}</td>` : ''}</tr>`;
+  }).join('');
+  const teamTable = `<div class="table-wrap"><table><thead><tr><th class="l" rowspan="2">Team stat</th>${gHead}</tr><tr>${sub}</tr></thead>
+    <tbody>${ptsRow}${statRows}</tbody></table></div>`;
+
+  // Player comparison
+  const f = STAT_DEFS[S.h2hStat];
+  const playerRows = tid => {
+    const map = new Map();
+    sums.forEach((s, gi) => boxPlayers(s, tid).forEach(p => {
+      if (!map.has(p.id)) map.set(p.id, { id: p.id, name: p.name, pos: p.pos, per: Array(sums.length).fill(null) });
+      map.get(p.id).per[gi] = p.dnp ? { dnp: true, reason: p.reason } : p.g;
+    }));
+    const list = [...map.values()].map(p => {
+      const played = p.per.filter(x => x && !x.dnp);
+      return { ...p, n: played.length, avg: played.length ? avg(played, f) : -1 };
+    }).filter(p => p.n > 0).sort((x, y) => y.avg - x.avg);
+    const rp = id => S.rosters[tid]?.players.find(x => x.id === id);
+    return list.map(p => `<tr><td class="l">${rp(p.id) ? starterMark(rp(p.id)) : ''}<a href="#" data-open-player="${p.id}" data-team="${tid}">${esc(p.name)}</a> ${banMark(p.id, p.name)}
+      <span class="muted">${esc(rp(p.id)?.pos || p.pos || '')}${rp(p.id) ? '' : ' · no longer on roster'}</span></td>
+      ${p.per.map(g => g == null ? '<td class="muted">—</td>' : g.dnp ? `<td class="muted" title="${esc(g.reason || '')}">DNP</td>` : `<td>${f(g)}</td>`).join('')}
+      <td><b>${fmt1(p.avg)}</b></td><td>${p.n}</td></tr>`).join('');
+  };
+  const plHead = `<tr><th class="l">Player</th>${done.map((e, i) => `<th>G${i + 1} · ${fmtDate(new Date(e.date))}</th>`).join('')}<th>Avg</th><th>GP</th></tr>`;
+  const playerTable = `
+    <div class="controls"><div class="chips" id="h2h-stat">${Object.keys(STAT_DEFS).map(k => `<button class="chip ${k === S.h2hStat ? 'on' : ''}" data-k="${k}">${k}</button>`).join('')}</div></div>
+    <div class="table-wrap"><table><thead>${plHead}</thead><tbody>
+      <tr class="team-sep"><td colspan="${done.length + 3}">${esc(A.name)}</td></tr>${playerRows(a)}
+      <tr class="team-sep"><td colspan="${done.length + 3}">${esc(B.name)}</td></tr>${playerRows(b)}
+    </tbody></table></div>
+    <p class="muted">“—” = not on the roster or not in that game's box score. Click a player for his last 5/10 games.</p>`;
+
+  view.innerHTML = `<div class="series-summary"><b>${esc(lead)}</b> <span class="muted">· ${done.length} game${done.length > 1 ? 's' : ''} played</span></div>
+    <div class="series">${cards}</div>${upTxt}
+    <h3 class="section-title">Team stats by meeting</h3>${teamTable}
+    <h3 class="section-title">Player stats in these meetings · ${esc(S.h2hStat)}</h3>${playerTable}`;
+  $$('#h2h-stat .chip').forEach(c => c.onclick = () => { S.h2hStat = c.dataset.k; renderH2H(); });
+  $$('#h2h-view [data-open-player]').forEach(x => x.onclick = ev => { ev.preventDefault(); openPlayer(x.dataset.team, x.dataset.openPlayer); });
+}
+
+function initH2HTab() {
+  const def = id => S.teams.find(t => t.abbr === id)?.id;
+  $('#h2h-a').innerHTML = teamOptions(def('BOS'));
+  $('#h2h-b').innerHTML = teamOptions(def('PHI'));
+  $('#h2h-go').onclick = runH2H;
+  $('#h2h-a').onchange = $('#h2h-b').onchange = runH2H;
+}
+
+// ---------------------------------------------------------------- INJURY tab (Magic)
+let pdfjsLib = null;
+async function getPdfJs() {
+  if (!pdfjsLib) {
+    pdfjsLib = await import(`${PDFJS}/pdf.min.mjs`);
+    pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS}/pdf.worker.min.mjs`;
+  }
+  return pdfjsLib;
+}
+
+// Turns the official NBA injury report PDF into rows. The PDF is a table:
+// Game Date | Game Time | Matchup | Team | Player Name | Current Status | Reason
+// Blank cells mean "same as the row above", and long reasons wrap onto a second line.
+async function parseInjuryPdf(buf) {
+  const pdfjs = await getPdfJs();
+  const doc = await pdfjs.getDocument({ data: buf }).promise;
+  // pdf.js hands back one item per word. Words in Date..Status columns form "anchor" rows; a long Reason wraps onto
+  // lines just above and below its anchor (it is vertically centred), so each reason line joins the nearest anchor row.
+  const rows = [];
+  const cur = { date: '', time: '', matchup: '', team: '' };
+  let cols = null;
+  const groupByY = (words, tol) => {
+    const out = [];
+    for (const w of [...words].sort((m, n) => n.y - m.y || m.x - n.x)) {
+      const g = out[out.length - 1];
+      if (g && Math.abs(g.y - w.y) <= tol) g.words.push(w); else out.push({ y: w.y, words: [w] });
+    }
+    return out;
+  };
+  for (let p = 1; p <= doc.numPages; p++) {
+    const page = await doc.getPage(p);
+    const tc = await page.getTextContent();
+    const items = tc.items.filter(i => i.str && i.str.trim()).map(i => ({ s: i.str.trim(), x: i.transform[4], y: i.transform[5] }));
+    const mu = items.find(i => /^Matchup$/i.test(i.s));
+    let headerY = Infinity;
+    if (mu) {
+      const hdr = items.filter(i => Math.abs(i.y - mu.y) < 2).sort((m, n) => m.x - n.x);
+      const games = hdr.filter(i => /^Game$/i.test(i.s));
+      const at = re => hdr.find(i => re.test(i.s))?.x;
+      const c = [['date', games[0]?.x], ['time', games[1]?.x], ['matchup', mu.x], ['team', at(/^Team$/i)],
+        ['player', at(/^Player$/i)], ['status', at(/^Current$/i)], ['reason', at(/^Reason$/i)]];
+      if (c.every(([, x]) => x != null)) { cols = c.map(([k, x]) => ({ k, x })); headerY = mu.y; }
+    }
+    if (!cols) continue;
+    const colOf = x => { let k = cols[0].k; for (const c of cols) if (x + 4 >= c.x) k = c.k; return k; };
+    const footerY = items.find(i => /^Page$/i.test(i.s))?.y ?? -Infinity;
+    const titleY = items.find(i => /^Report:$/i.test(i.s))?.y ?? Infinity;   // "Injury Report: 12/10/26 08:30 AM" on every page
+    const body = items.filter(i => i.y < headerY - 2 && i.y < titleY - 2 && Math.abs(i.y - footerY) > 2).map(i => ({ ...i, k: colOf(i.x) }));
+    const anchors = groupByY(body.filter(i => i.k !== 'reason'), 2);
+    anchors.forEach(a => {
+      a.cells = {};
+      a.words.sort((m, n) => m.x - n.x).forEach(w => a.cells[w.k] = a.cells[w.k] ? `${a.cells[w.k]} ${w.s}` : w.s);
+      a.reason = [];
+    });
+    if (!anchors.length) continue;
+    const carried = rows[rows.length - 1];   // last row of the previous page
+    for (const line of groupByY(body.filter(i => i.k === 'reason'), 2)) {
+      const text = line.words.sort((m, n) => m.x - n.x).map(w => w.s).join(' ');
+      if (carried && line.y - anchors[0].y > 12) { carried.reason += ' ' + text; continue; }   // reason wrapped across the page break
+      const near = anchors.reduce((best, a) => Math.abs(a.y - line.y) < Math.abs(best.y - line.y) ? a : best);
+      near.reason.push({ y: line.y, text });
+    }
+    let prevY = null;
+    for (const a of anchors) {
+      const c = a.cells;
+      const reason = a.reason.sort((m, n) => n.y - m.y).map(r => r.text).join(' ').replace(/\s+/g, ' ').trim();
+      if (c.date) cur.date = c.date;
+      if (c.time) cur.time = c.time;
+      if (c.matchup) cur.matchup = c.matchup;
+      if (c.player || c.status) {
+        if (c.team) cur.team = c.team;
+        const nm = (c.player || '').split(',').map(s => s.trim());
+        rows.push({ ...cur, player: nm.length === 2 ? `${nm[1]} ${nm[0]}` : c.player || '', status: c.status || '', reason });
+      } else if (/NOT YET SUBMITTED/i.test(reason + ' ' + Object.values(c).join(' '))) {
+        if (c.team) cur.team = c.team;
+        rows.push({ ...cur, player: '', status: 'Not yet submitted', reason: 'Team has not submitted its report yet' });
+      } else if (c.team) {
+        // a long team name wrapped onto a second line
+        if (prevY != null && prevY - a.y < 15 && rows.length) { cur.team += ' ' + c.team; rows[rows.length - 1].team = cur.team; }
+        else cur.team = c.team;
+      }
+      prevY = a.y;
+    }
+  }
+  rows.forEach(r => r.reason = r.reason.replace(/(\w)- (\w)/g, '$1-$2').replace(/\s+/g, ' ').trim());
+  return rows;
+}
+
+// The report list works like nba.com/players/injury-report: one button per 15-minute report for the chosen day.
+// Only the report you pick (or the newest, by default) is downloaded and parsed; parsed reports are kept in memory.
+const shiftDate = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+
+async function loadInjuries(fresh = false) {
+  S.injLoadedAt = Date.now();
+  if (!S.injList) $('#inj-reports').innerHTML = loading('Finding today\'s official NBA injury reports…');
+  if (!S.injNotes || fresh) $('#inj-notes').innerHTML = loading('Loading injury notes…');
+  const notesP = getJSON(`${ESPN}/injuries`).then(d => {
+    S.injNotes = (d.injuries || []).flatMap(t => (t.injuries || []).map(i => ({
+      team: t.displayName, player: i.athlete?.displayName, pid: i.athlete?.links?.[0]?.href?.match(/id\/(\d+)/)?.[1],
+      status: i.status, date: i.date ? new Date(i.date) : null, short: i.shortComment, long: i.longComment,
+      type: [i.details?.side, i.details?.type, i.details?.detail].filter(x => x && x !== 'Not Specified').join(' '),
+      ret: i.details?.returnDate,
+    })));
+  }).catch(e => { S.injNotes = e; });
+  const listP = loadReportList(fresh).then(() => {
+    const reps = S.injList?.reports || [];
+    const latest = reps[reps.length - 1];
+    if (latest && (S.injFollowLatest || !S.injReport)) return selectReport(latest);
+  });
+  await Promise.all([notesP, listP]);
+  renderInjuries();
+}
+
+async function loadReportList(fresh = false) {
+  try {
+    const r = await fetch(`/api/injury-reports?date=${S.injDate || ''}${fresh ? '&fresh=1' : ''}`);
+    if (!r.ok) throw new Error((await r.json()).error || r.statusText);
+    S.injList = await r.json();
+    if (!S.injDate) S.injDate = S.injList.date;
+  } catch (e) { S.injList = e; }
+  renderReportPicker();
+}
+
+async function selectReport(rep) {
+  S.injReport = rep;
+  renderReportPicker();
+  if (!S.injParsed[rep.url]) {
+    S.injOfficial = null;
+    $('#inj-official').innerHTML = loading(`Reading the ${rep.label} ET report…`);
+    try {
+      const pdf = await fetch(proxy(rep.url));
+      if (!pdf.ok) throw new Error(`PDF download failed (${pdf.status})`);
+      S.injParsed[rep.url] = await parseInjuryPdf(await pdf.arrayBuffer());
+    } catch (e) {
+      if (S.injReport === rep) { S.injOfficial = e; renderInjuries(); }
+      return;
+    }
+  }
+  if (S.injReport !== rep) return;   // the user clicked another report while this one loaded
+  S.injOfficial = S.injParsed[rep.url];
+  const cnt = s => S.injOfficial.filter(r => r.status === s).length;
+  officeNote('magic', { report: rep.label, day: S.injList?.label, out: cnt('Out'), questionable: cnt('Questionable'), doubtful: cnt('Doubtful') });
+  renderInjuries();
+}
+
+function renderReportPicker() {
+  const el = $('#inj-reports');
+  const L = S.injList;
+  if (!L) return;
+  if (L instanceof Error) { el.innerHTML = errBox(L); return; }
+  const reps = L.reports || [];
+  const latest = reps[reps.length - 1];
+  const checked = new Date(L.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  el.innerHTML = `
+    <div class="rp-head">
+      <button class="btn ghost" id="rp-prev">‹ Previous day</button>
+      <div class="rp-title"><div class="rp-day">${esc(L.label)}</div>
+        <div class="muted">${esc(L.weekday)}${L.isToday ? ' · today' : ''} · ${reps.length} report${reps.length === 1 ? '' : 's'} · times are Eastern</div></div>
+      <button class="btn ghost" id="rp-next" ${L.isToday ? 'disabled' : ''}>Next day ›</button>
+      ${L.isToday ? '' : '<button class="btn ghost" id="rp-today">Today</button>'}
+    </div>
+    ${reps.length ? `<div class="rp-grid">${reps.map(r => `
+      <button class="rp-btn ${S.injReport?.url === r.url ? 'on' : ''}" data-url="${esc(r.url)}">${esc(r.label)} ET report${r === latest && L.isToday ? '<span class="rp-new">LATEST</span>' : ''}</button>`).join('')}</div>`
+      : `<p class="empty">No official reports posted for this day${L.isToday ? ' yet' : ''}. Teams file game-day reports between 11 a.m. and 1 p.m. local time (8–10 a.m. for early tip-offs).</p>`}
+    <div class="rp-foot muted">${L.isToday ? `New reports appear every 15 minutes. This list re-checks every 5 minutes (last check ${checked}).` : 'Past day: reports no longer change.'}
+      Click any report to see who was listed at that time.</div>`;
+  $('#rp-prev').onclick = () => changeInjDay(shiftDate(L.date, -1));
+  if (!L.isToday) $('#rp-next').onclick = () => changeInjDay(shiftDate(L.date, 1));
+  $('#rp-today')?.addEventListener('click', () => changeInjDay(L.todayET));
+  $$('#inj-reports .rp-btn').forEach(b => b.onclick = () => {
+    const rep = reps.find(r => r.url === b.dataset.url);
+    S.injFollowLatest = L.isToday && rep === latest;
+    selectReport(rep);
+    $('#inj-showing').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
+
+async function changeInjDay(date) {
+  S.injDate = date;
+  S.injFollowLatest = true;
+  S.injReport = null;
+  $('#inj-reports').innerHTML = loading(`Checking which reports the NBA posted on ${date}…`);
+  await loadReportList();
+  const reps = S.injList?.reports || [];
+  if (reps.length) await selectReport(reps[reps.length - 1]);
+  else { S.injOfficial = []; renderInjuries(); }
+}
+
+function renderInjuries() {
+  const team = $('#inj-team').value, q = $('#inj-search').value.trim().toLowerCase();
+  const rep = S.injReport;
+  $('#inj-showing').innerHTML = rep
+    ? `Official NBA injury report · <span class="accent">${esc(rep.label)} ET, ${esc(S.injList?.label || '')}</span>
+       <a class="pdf-link" href="${esc(rep.url)}" target="_blank" rel="noopener">Open the original PDF ↗</a>`
+    : 'Official NBA injury report';
+
+  // Official
+  const off = $('#inj-official');
+  if (S.injOfficial instanceof Error) off.innerHTML = errBox(S.injOfficial) + (rep ? `<p><a href="${esc(rep.url)}" target="_blank" rel="noopener">Open the PDF directly ↗</a></p>` : '');
+  else if (S.injOfficial && !rep) off.innerHTML = '<p class="empty">No report to show for this day.</p>';
+  else if (S.injOfficial) {
+    const rows = S.injOfficial.filter(r => (!team || r.team === team) && (!q || r.player.toLowerCase().includes(q))
+      && (r.status === 'Not yet submitted' ? !q : S.injStatus.has(r.status)));
+    // One section per team, in the report's game order (the away team comes first in each game).
+    const groups = new Map();
+    rows.forEach(r => { const k = `${r.date}|${r.time}|${r.matchup}|${r.team}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+    const counts = INJ_STATUSES.map(s => `${s}: ${S.injOfficial.filter(r => r.status === s && (!team || r.team === team)).length}`).join(' · ');
+    const NBA_ABBR = { NY: 'NYK', GS: 'GSW', NO: 'NOP', SA: 'SAS', UTAH: 'UTA', WSH: 'WAS' };   // ESPN → NBA report abbreviations
+    off.innerHTML = `<p class="muted">${counts}</p>` + ([...groups.entries()].map(([k, list]) => {
+      const [d, t, m, teamName] = k.split('|');
+      const tm = S.teams.find(x => x.name === teamName);
+      const [away, home] = m.split('@');
+      const mine = tm ? (NBA_ABBR[tm.abbr] || tm.abbr) : '';
+      const opp = mine === away ? `@ ${home}` : mine === home ? `vs ${away}` : m.replace('@', ' @ ');
+      return `<div class="game-group"><h4 class="team-head">${tm ? `<img src="${tm.logo}" alt="">` : ''}${esc(teamName)}
+          <span class="muted">· ${esc(opp)} · ${esc(t)} · ${esc(d)}</span></h4>
+        <div class="table-wrap"><table><thead><tr><th class="l">Player</th><th class="l">Status</th><th class="l">Reason</th></tr></thead>
+        <tbody>${list.map(r => `<tr><td class="l"><b>${esc(r.player) || '—'}</b></td><td class="l">${injBadge(r.status)}</td>
+          <td class="l wrap">${esc(r.reason.trim())}</td></tr>`).join('')}</tbody></table></div></div>`;
+    }).join('') || '<p class="empty">Nobody on the official report matches these filters.</p>');
+  }
+
+  // ESPN notes
+  const notes = $('#inj-notes');
+  if (S.injNotes instanceof Error) notes.innerHTML = errBox(S.injNotes);
+  else if (S.injNotes) {
+    const list = S.injNotes.filter(r => (!team || r.team === team) && (!q || (r.player || '').toLowerCase().includes(q)))
+      .sort((x, y) => x.team.localeCompare(y.team) || (y.date - x.date));
+    notes.innerHTML = list.length ? `<div class="table-wrap"><table><thead><tr><th class="l">Team</th><th class="l">Player</th><th class="l">Status</th>
+      <th class="l">Injury</th><th class="l">Est. return</th><th class="l">Updated</th><th class="l">Latest note</th></tr></thead><tbody>
+      ${list.map(r => `<tr><td class="l">${esc(r.team)}</td><td class="l"><b>${esc(r.player)}</b></td><td class="l">${injBadge(r.status)}</td>
+        <td class="l">${esc(r.type) || '—'}</td><td class="l">${r.ret ? esc(new Date(r.ret + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) : '—'}</td>
+        <td class="l">${r.date ? fmtDate(r.date) : ''}</td><td class="l wrap" title="${esc(r.long || '')}">${esc(r.short || '')}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="empty">No injury notes match these filters.</p>';
+  }
+}
+
+function initInjuryTab() {
+  $('#inj-team').innerHTML = `<option value="">All teams</option>${S.teams.map(t => `<option>${esc(t.name)}</option>`).join('')}`;
+  $('#inj-status').innerHTML = INJ_STATUSES.map(s => `<button class="chip on" data-s="${s}">${s}</button>`).join('');
+  $$('#inj-status .chip').forEach(c => c.onclick = () => {
+    S.injStatus.has(c.dataset.s) ? S.injStatus.delete(c.dataset.s) : S.injStatus.add(c.dataset.s);
+    c.classList.toggle('on'); renderInjuries();
+  });
+  $('#inj-team').onchange = renderInjuries;
+  $('#inj-search').oninput = renderInjuries;
+  $('#inj-refresh').onclick = () => loadInjuries(true);
+  // Every 5 minutes, re-check today's list. If you're on the newest report, jump to any newer one automatically.
+  setInterval(() => {
+    if (S.injLoadedAt && S.injList?.isToday && Date.now() - S.injLoadedAt >= INJ_REFRESH_MS) loadInjuries();
+  }, 30 * 1000);
+}
+
+// ---------------------------------------------------------------- BANNED LIST tab (MJ's grudge list)
+// Saved in this browser's localStorage. Each entry: { id, playerId, name, team, by, reason, bannedAt, redeemedAt }.
+const BAN_KEY = 'courtside-edge.banned.v1';
+const Ban = {
+  all() { try { return JSON.parse(localStorage.getItem(BAN_KEY)) || []; } catch { return []; } },
+  save(list) { localStorage.setItem(BAN_KEY, JSON.stringify(list)); },
+  active(playerId, name) {
+    return this.all().find(b => !b.redeemedAt && ((playerId && b.playerId === String(playerId)) || (!b.playerId && name && b.name.toLowerCase() === name.toLowerCase())));
+  },
+};
+const banMark = (playerId, name) => Ban.active(playerId, name) ? '<span class="ban-mark" title="On your banned list">🚫</span>' : '';
+S.banView = 'active';
+
+// A searchable list of every player in the league (rosters only, cached by the server for 6 h).
+function loadPlayerIndex() {
+  if (!S.teams.length) return Promise.resolve([]);
+  S.playerIndex ||=Promise.all(S.teams.map(t => getJSON(`${ESPN}/teams/${t.id}/roster`)
+    .then(r => (r.athletes || []).map(a => ({ id: String(a.id), name: a.displayName, teamId: t.id, abbr: t.abbr, pos: a.position?.abbreviation || '' })))
+    .catch(() => [])))
+    .then(lists => {
+      const all = lists.flat().sort((a, b) => a.name.localeCompare(b.name));
+      $('#ban-players').innerHTML = all.map(p => `<option value="${esc(p.name)} (${p.abbr})"></option>`).join('');
+      return all;
+    });
+  return S.playerIndex;
+}
+
+async function addBan() {
+  const raw = $('#ban-player').value.trim();
+  const by = $('#ban-by').value.trim();
+  const reason = $('#ban-reason').value.trim();
+  if (!raw) { $('#ban-player').focus(); return; }
+  if (!reason) { $('#ban-reason').placeholder = 'Give a reason. Every ban needs one.'; $('#ban-reason').focus(); return; }
+  const m = raw.match(/^(.*?)\s*\(([A-Z]{2,4})\)$/);
+  const name = (m ? m[1] : raw).trim();
+  let hit = S.banPrefill && raw === S.banPrefill.label ? S.banPrefill : null;   // came from a player page: already known
+  if (!hit) {
+    const btn = $('#ban-add');
+    btn.disabled = true; btn.textContent = 'Banning…';
+    const idx = await loadPlayerIndex();
+    btn.disabled = false; btn.textContent = '🚫 Ban him';
+    hit = idx.find(p => p.name.toLowerCase() === name.toLowerCase() && (!m || p.abbr === m[2]))
+      || idx.find(p => p.name.toLowerCase() === name.toLowerCase());
+  }
+  if (Ban.active(hit?.id, hit?.name || name)) { alert(`${hit?.name || name} is already banned.`); return; }
+  const list = Ban.all();
+  list.unshift({ id: crypto.randomUUID(), playerId: hit?.id || null, name: hit?.name || name, team: hit?.abbr || '', teamId: hit?.teamId || '',
+    by: by || 'Anonymous', reason, bannedAt: new Date().toISOString(), redeemedAt: null });
+  Ban.save(list);
+  localStorage.setItem('courtside-edge.banned-by', by);
+  $('#ban-player').value = ''; $('#ban-reason').value = '';
+  S.banView = 'active';
+  S.banPrefill = null;
+  $$('#ban-view button').forEach(b => b.classList.toggle('on', b.dataset.v === 'active'));
+  renderBanned();
+  refreshBanMarks();
+}
+
+function updateBan(id, patch) {
+  Ban.save(Ban.all().map(b => b.id === id ? { ...b, ...patch } : b));
+  renderBanned();
+  refreshBanMarks();
+}
+
+// Redraw the other tabs' views so 🚫 marks appear or disappear right away.
+function refreshBanMarks() {
+  if (S.openTeam && !$('#roster-view').classList.contains('hidden')) openRoster(S.openTeam);
+  if ($('#pl-team').value && $('#pl-player').value) {
+    const keep = $('#pl-player').value;
+    fillPlayerSelect($('#pl-team').value).then(() => { $('#pl-player').value = keep; renderPlayer(); });
+  }
+  if (S.h2h) renderH2H();
+}
+
+function renderBanned() {
+  const all = Ban.all();
+  const active = all.filter(b => !b.redeemedAt), redeemed = all.filter(b => b.redeemedAt);
+  $('#ban-count').textContent = `${active.length} in the doghouse · ${redeemed.length} redeemed`;
+  const list = S.banView === 'active' ? active : redeemed;
+  const days = b => Math.max(0, Math.floor((Date.now() - new Date(b.bannedAt)) / 86400000));
+  const when = iso => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  $('#ban-list').innerHTML = list.length ? `<div class="ban-grid">${list.map(b => `
+    <div class="ban-card ${b.redeemedAt ? 'redeemed' : ''}">
+      <div class="ban-top">
+        ${b.playerId ? `<img src="${headshot(b.playerId)}" alt="" onerror="this.style.visibility='hidden'">` : '<div class="ban-noimg">?</div>'}
+        <div class="ban-who"><div class="ban-name">${esc(b.name)}</div><div class="muted">${esc(b.team || 'Team unknown')}</div></div>
+        <div class="ban-stamp">${b.redeemedAt ? 'REDEEMED' : 'BANNED'}</div>
+      </div>
+      <blockquote class="ban-reason-text">“${esc(b.reason)}”</blockquote>
+      <div class="muted ban-meta">Banned ${when(b.bannedAt)} by <b>${esc(b.by)}</b>
+        ${b.redeemedAt ? ` · let back in ${when(b.redeemedAt)}` : ` · ${days(b)} day${days(b) === 1 ? '' : 's'} in the doghouse`}</div>
+      <div class="ban-track" data-ban="${b.id}">${b.playerId ? '<span class="muted">Checking his games since the ban…</span>' : '<span class="muted">Not matched to an NBA player, so no stats to track.</span>'}</div>
+      <div class="ban-actions">
+        ${b.playerId && b.teamId ? `<button class="btn ghost" data-act="form" data-id="${b.id}">View form</button>` : ''}
+        ${b.redeemedAt ? `<button class="btn ghost" data-act="reban" data-id="${b.id}">🚫 Ban again</button>`
+          : `<button class="btn ghost" data-act="redeem" data-id="${b.id}">✅ He's redeemed</button>`}
+        <button class="btn ghost danger" data-act="delete" data-id="${b.id}">Delete</button>
+      </div>
+    </div>`).join('')}</div>`
+    : `<p class="empty">${S.banView === 'active' ? 'Nobody is banned yet. Lucky them.' : 'Nobody has earned their way back yet.'}</p>`;
+
+  $$('#ban-list [data-act]').forEach(btn => btn.onclick = () => {
+    const b = Ban.all().find(x => x.id === btn.dataset.id);
+    if (!b) return;
+    if (btn.dataset.act === 'form') openPlayer(b.teamId, b.playerId);
+    if (btn.dataset.act === 'redeem') updateBan(b.id, { redeemedAt: new Date().toISOString() });
+    if (btn.dataset.act === 'reban') updateBan(b.id, { redeemedAt: null, bannedAt: new Date().toISOString() });
+    if (btn.dataset.act === 'delete' && confirm(`Remove ${b.name} from the list completely?`)) {
+      Ban.save(Ban.all().filter(x => x.id !== b.id)); renderBanned(); refreshBanMarks();
+    }
+  });
+  list.filter(b => b.playerId).forEach(fillRedemption);
+}
+
+// Redemption watch: his games since the ban vs. his season averages.
+async function fillRedemption(b) {
+  const el = () => document.querySelector(`.ban-track[data-ban="${b.id}"]`);
+  let games;
+  try { games = await loadGamelog(b.playerId); } catch { if (el()) el().innerHTML = '<span class="muted">Couldn\'t load his games right now.</span>'; return; }
+  if (!el()) return;
+  const end = b.redeemedAt ? new Date(b.redeemedAt) : new Date(8.64e15);
+  const since = games.filter(g => g.date > new Date(b.bannedAt) && g.date <= end);
+  const pra = STAT_DEFS.PRA;
+  if (!since.length) { el().innerHTML = '<span class="muted">No games since the ban yet.</span>'; return; }
+  const a = avg(since, pra), s = avg(games, pra);
+  const verdict = since.length < 3 ? ['watch', `Too early to tell (${since.length} game${since.length > 1 ? 's' : ''})`]
+    : a >= s * 1.05 ? ['good', 'Showing signs of redemption 📈'] : a >= s * 0.95 ? ['watch', 'Back to normal, not redeemed yet']
+    : ['bad', 'Still in the doghouse 📉'];
+  el().innerHTML = `<div class="ban-since"><b>Since the ban:</b> ${since.length} game${since.length > 1 ? 's' : ''} ·
+    ${fmt1(avg(since, g => g.pts))} PTS / ${fmt1(avg(since, g => g.reb))} REB / ${fmt1(avg(since, g => g.ast))} AST
+    <span class="muted">(season ${fmt1(avg(games, g => g.pts))} / ${fmt1(avg(games, g => g.reb))} / ${fmt1(avg(games, g => g.ast))})</span></div>
+    <div class="ban-verdict ${verdict[0]}">${verdict[1]} · PRA ${fmt1(a)} vs ${fmt1(s)} season</div>`;
+}
+
+function initBannedTab() {
+  $('#ban-by').value = localStorage.getItem('courtside-edge.banned-by') || '';
+  $('#ban-add').onclick = addBan;
+  $('#ban-reason').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) addBan(); });
+  $$('#ban-view button').forEach(b => b.onclick = () => {
+    S.banView = b.dataset.v;
+    $$('#ban-view button').forEach(x => x.classList.toggle('on', x === b));
+    renderBanned();
+  });
+}
+
+// Used by the "Ban him" button on a player's page.
+function banFromPlayerPage(pl, team) {
+  showTab('banned');
+  S.banPrefill = { id: pl.id, name: pl.name, abbr: team.abbr, teamId: team.id, label: `${pl.name} (${team.abbr})` };
+  $('#ban-player').value = S.banPrefill.label;
+  $('#ban-reason').focus();
+}
+
+// ---------------------------------------------------------------- boot
+(async function boot() {
+  const now = new Date(), y = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
+  $('#season-label').textContent = `${y}-${String(y + 1).slice(2)} NBA season · stats for smarter parlays`;
+  renderBanners();
+  $('#team-grid').innerHTML = loading('Loading all 30 teams…');
+  try { await loadTeams(); } catch (e) { $('#team-grid').innerHTML = errBox(e); return; }
+  renderTeamGrid();
+  initPlayerTab();
+  initH2HTab();
+  initInjuryTab();
+  initBannedTab();
+  const fromHash = () => { const h = location.hash.slice(1); if (h && document.getElementById(`tab-${h}`)) showTab(h); };
+  fromHash();   // links from the Office page, e.g. /#injuries
+  window.addEventListener('hashchange', fromHash);
+})();
