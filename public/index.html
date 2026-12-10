@@ -23,6 +23,7 @@
       <button class="tab" data-tab="player" role="tab">Player Form<small>Last 5 / 10 games</small></button>
       <button class="tab" data-tab="h2h" role="tab">Head-to-Head<small>Past meetings</small></button>
       <button class="tab" data-tab="injuries" role="tab">Injury Report<small>Official NBA report</small></button>
+      <button class="tab" data-tab="odds" role="tab">Odds Calculator<small>Parlays, payouts &amp; value</small></button>
       <button class="tab" data-tab="banned" role="tab">🚫 Banned List<small>Your grudge list</small></button>
     </nav>
   </header>
@@ -116,6 +117,44 @@
       <div id="inj-official"></div>
       <h3 class="section-title">Injury notes &amp; return timelines <span class="muted">(ESPN / RotoWire)</span></h3>
       <div id="inj-notes"></div>
+    </section>
+
+    <!-- ODDS CALCULATOR -->
+    <section class="panel" id="tab-odds">
+      <div class="page-intro"><h2>Odds Calculator</h2>
+        <p>Work out parlay payouts, what the odds really mean, and whether a bet is worth it. Odds can be American (-110, +250), decimal (2.5) or fractional (3/2).</p></div>
+      <div class="oc-grid">
+        <div class="oc-card wide">
+          <h3>Parlay calculator</h3>
+          <div class="oc-row"><label>Stake $ <input id="oc-stake" type="number" min="0" step="1" value="10" inputmode="decimal"></label>
+            <button class="btn ghost sm" id="oc-add">+ Add leg</button>
+            <button class="btn ghost sm" id="oc-import">Import my slip</button>
+            <button class="btn ghost sm" id="oc-clear">Clear</button></div>
+          <div class="oc-leg-hd"><span></span><span>Leg</span><span>Odds</span><span>Your %</span><span></span></div>
+          <div id="oc-legs"></div>
+          <p class="muted oc-hint" id="oc-import-msg"></p>
+          <div class="oc-out" id="oc-parlay-out"></div>
+        </div>
+        <div class="oc-card">
+          <h3>Odds converter</h3>
+          <input id="oc-conv" value="-110" placeholder="-110" aria-label="Odds to convert">
+          <div class="oc-out" id="oc-conv-out"></div>
+        </div>
+        <div class="oc-card">
+          <h3>Is this bet worth it?</h3>
+          <div class="oc-row"><label>Odds <input id="oc-ev-odds" value="-110"></label>
+            <label>Your % <input id="oc-ev-p" type="number" min="0" max="100" step="1" placeholder="60" inputmode="decimal"></label>
+            <label>Stake $ <input id="oc-ev-stake" type="number" min="0" step="1" value="10" inputmode="decimal"></label></div>
+          <div class="oc-out" id="oc-ev-out"></div>
+        </div>
+        <div class="oc-card">
+          <h3>Remove the vig (fair odds)</h3>
+          <div class="oc-row"><label>Side A <input id="oc-nv-a" value="-115" placeholder="Over -115"></label>
+            <label>Side B <input id="oc-nv-b" value="-105" placeholder="Under -105"></label></div>
+          <div class="oc-out" id="oc-nv-out"></div>
+        </div>
+      </div>
+      <p class="muted gp-note">"Your %" is your own estimate that a leg hits, for example a player's last-10 hit rate from the slip. Legs are treated as independent; same-game legs often aren't, so books price those differently.</p>
     </section>
 
     <!-- BANNED LIST -->
