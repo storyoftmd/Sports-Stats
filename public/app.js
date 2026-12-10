@@ -1,6 +1,7 @@
 // Courtside Edge — front end. All upstream data goes through the server's /api/proxy (cached):
 // serve.ps1 on this computer, or the Cloudflare Functions in /functions when hosted.
 import { fetchReportList } from './reports.js';
+import { initOdds } from './odds.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
 // Depth charts + game logs. (site.web.api.espn.com has the same data but refuses requests from Cloudflare.)
@@ -389,10 +390,12 @@ function boxPlayers(sum, teamId) {
   return st.athletes.map(x => {
     const v = Object.fromEntries(L.map((l, i) => [l, x.stats?.[i]]));
     const n = k => +v[k] || 0;
-    const tpm = +(String(v['3PT'] || '0-0').split('-')[0]) || 0;
+    const split = k => String(v[k] || '0-0').split('-').map(s => +s || 0);
+    const [tpm, tpa] = split('3PT'), [fgm, fga] = split('FG'), [ftm, fta] = split('FT');
     return { id: String(x.athlete.id), name: x.athlete.displayName, pos: x.athlete.position?.abbreviation, starter: x.starter,
       dnp: x.didNotPlay || !x.stats?.length, reason: x.reason,
-      g: { pts: n('PTS'), reb: n('REB'), ast: n('AST'), tpm, stl: n('STL'), blk: n('BLK'), to: n('TO'), min: n('MIN') } };
+      g: { pts: n('PTS'), reb: n('REB'), ast: n('AST'), tpm, tpa, fgm, fga, ftm, fta, stl: n('STL'), blk: n('BLK'), to: n('TO'),
+        min: n('MIN'), dreb: n('DREB'), pm: parseInt(v['+/-'], 10) || 0 } };
   });
 }
 
@@ -1021,6 +1024,8 @@ async function openGame(evId) {
       </div>
       <button class="btn ghost" id="gp-h2h">Past meetings (Head-to-Head) →</button>
     </div>
+    <h3 class="section-title">Team ratings &amp; defense by position</h3>
+    <div id="gp-ratings">${loading('Working out both teams\' ratings from this season\'s box scores…')}</div>
     <h3 class="section-title">Projected matchups <span class="muted">· who's likely guarding who</span></h3>
     <div id="gp-matchups">${loading('Loading both rosters…')}</div>
     <p class="muted gp-note">Projected from each team's depth chart: starters are paired by position (PG vs PG, SG vs SG…), skipping anyone listed Out.
@@ -1035,6 +1040,7 @@ async function openGame(evId) {
   catch (e) { $('#gp-matchups').innerHTML = errBox(e); return; }
   if (S.game !== ev) return;
   const fa = projectedFive(ra), fh = projectedFive(rh);
+  S.gpR = null; S.rtOpen = null; S.gpMu = null;
   const draw = () => {
     if (S.game !== ev) return;
     renderMatchups(A, H, fa, fh);
@@ -1042,6 +1048,13 @@ async function openGame(evId) {
     renderGameRoster(H, A, rh, 'h');
   };
   draw();
+  // Ratings load alongside the game logs; redraw once they're in.
+  Promise.all([loadLeague(), loadTeamBox(A.id), loadTeamBox(H.id), loadLeagueBaseline().catch(() => null)]).then(([lg, bA, bH, base]) => {
+    if (S.game !== ev) return;
+    S.gpR = { lg, boxA: bA, boxH: bH, dvp: defenseVsPosition(bA, bH, base), A, H };
+    renderRatings();
+    draw();
+  }).catch(e => { if (S.game === ev) $('#gp-ratings').innerHTML = errBox(e); });
   // Starters first, then everyone else; redraw as logs arrive (at most ~3 times a second).
   const starters = [...Object.values(fa), ...Object.values(fh)].map(p => p.id);
   const rest = [...ra.players, ...rh.players].map(p => p.id).filter(id => !starters.includes(id));
@@ -1051,19 +1064,249 @@ async function openGame(evId) {
   draw();
 }
 
+// ---------------------------------------------------------------- RATINGS (computed from ESPN data)
+// Team offensive / defensive rating = points scored / allowed per 100 possessions (season totals).
+// Defense vs position = what a team allows per game to opposing guards, forwards and centers (from its box scores).
+const CORE = 'https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba';
+const seasonYear = () => { const d = new Date(); return d.getMonth() >= 8 ? d.getFullYear() + 1 : d.getFullYear(); };
+const pos3 = p => { p = String(p || '').toUpperCase(); return p.startsWith('C') ? 'C' : p.includes('G') ? 'G' : p.includes('F') ? 'F' : null; };
+const POS_STATS = ['pts', 'reb', 'ast', 'tpm'];
+const ord = n => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
+
+function loadLeague() {
+  return S.leagueP ||= (async () => {
+    const st = await getJSON('https://site.api.espn.com/apis/v2/sports/basketball/nba/standings');
+    const rows = {};
+    for (const ch of st.children || []) for (const e of ch.standings?.entries || []) {
+      const v = Object.fromEntries((e.stats || []).map(s => [s.name, s.value]));
+      rows[String(e.team.id)] = { pf: v.pointsFor, pa: v.pointsAgainst, gp: (v.wins || 0) + (v.losses || 0) };
+    }
+    await pool(Object.keys(rows), 6, async id => {
+      const d = await getJSON(`${CORE}/seasons/${seasonYear()}/types/2/teams/${id}/statistics`);
+      const off = d.splits?.categories?.find(c => c.name === 'offensive')?.stats || [];
+      const get = n => off.find(s => s.name === n)?.value;
+      rows[id].poss = get('possessions') || get('estimatedPossessions');
+    });
+    const list = Object.entries(rows).filter(([, r]) => r.poss && r.gp);
+    list.forEach(([, r]) => { r.ortg = r.pf / r.poss * 100; r.drtg = r.pa / r.poss * 100; r.pace = r.poss / r.gp; r.paPg = r.pa / r.gp; });
+    [...list].sort((a, b) => a[1].drtg - b[1].drtg).forEach(([, r], i) => r.drRank = i + 1);   // 1st = best defense
+    [...list].sort((a, b) => b[1].ortg - a[1].ortg).forEach(([, r], i) => r.orRank = i + 1);   // 1st = best offense
+    [...list].sort((a, b) => b[1].pace - a[1].pace).forEach(([, r], i) => r.paceRank = i + 1); // 1st = fastest
+    const lg = { drtg: avg(list, ([, r]) => r.drtg), ortg: avg(list, ([, r]) => r.ortg), pace: avg(list, ([, r]) => r.pace),
+      paPg: avg(list, ([, r]) => r.paPg), n: list.length };
+    return { teams: rows, lg };
+  })().catch(e => { S.leagueP = null; throw e; });
+}
+
+// Every finished game's box score for one team: its players ("mine") and the opponent's ("theirs").
+function loadTeamBox(teamId) {
+  S.teamBox ||= {};
+  return S.teamBox[teamId] ||= (async () => {
+    const sch = await getJSON(`${ESPN}/teams/${teamId}/schedule`);
+    const evs = (sch.events || []).filter(e => e.competitions?.[0]?.status?.type?.completed);
+    const games = [];
+    await pool(evs, 6, async e => {
+      const sum = await getJSON(`${ESPN}/summary?event=${e.id}`);
+      const opp = e.competitions[0].competitors.find(c => String(c.team.id) !== String(teamId));
+      const mine = boxPlayers(sum, String(teamId)).filter(p => !p.dnp), theirs = boxPlayers(sum, String(opp.team.id)).filter(p => !p.dnp);
+      if (mine.length && theirs.length) games.push({ id: e.id, date: new Date(e.date), oppId: String(opp.team.id), mine, theirs });
+    });
+    return games.sort((a, b) => b.date - a.date);
+  })().catch(e => { delete S.teamBox[teamId]; throw e; });
+}
+
+const posTotals = players => {
+  const t = { G: {}, F: {}, C: {} };
+  for (const p of players) { const k = pos3(p.pos); if (!k) continue; for (const s of POS_STATS) t[k][s] = (t[k][s] || 0) + p.g[s]; }
+  return t;
+};
+const avgPos = sides => {
+  const out = { G: {}, F: {}, C: {} };
+  for (const k of POSITIONS) for (const s of POS_STATS) out[k][s] = avg(sides, side => posTotals(side)[k][s] || 0);
+  return out;
+};
+
+// League baseline: what an average team produces by position, from every game in the last 10 days (loaded once, shared by all previews).
+function loadLeagueBaseline() {
+  return S.baseP ||= (async () => {
+    const days = [...Array(10)].map((_, i) => { const d = new Date(Date.now() - (i + 1) * 864e5); return d.toISOString().slice(0, 10).replace(/-/g, ''); });
+    const ids = new Set();
+    await pool(days, 5, async d => {
+      const sb = await getJSON(`${ESPN}/scoreboard?dates=${d}`);
+      (sb.events || []).filter(e => e.status?.type?.completed).forEach(e => ids.add(e.id));
+    });
+    const sides = [];
+    await pool([...ids], 6, async id => {
+      const sum = await getJSON(`${ESPN}/summary?event=${id}`);
+      for (const t of sum.boxscore?.players || []) { const ps = boxPlayers(sum, String(t.team.id)).filter(p => !p.dnp); if (ps.length) sides.push(ps); }
+    });
+    if (sides.length < 20) throw new Error('not enough games');
+    return { base: avgPos(sides), games: sides.length / 2 };
+  })().catch(e => { S.baseP = null; throw e; });
+}
+
+// What each of the two teams allows by position, against the league baseline (falls back to both teams' games if that can't load).
+function defenseVsPosition(gamesA, gamesB, league) {
+  const base = league?.base || avgPos([...gamesA, ...gamesB].flatMap(g => [g.mine, g.theirs]));
+  return { a: avgPos(gamesA.map(g => g.theirs)), b: avgPos(gamesB.map(g => g.theirs)), base, nA: gamesA.length, nB: gamesB.length, baseGames: league?.games };
+}
+// Multiplier for a stat vs. this defense, pulled toward 1 when the defense has few games.
+function matchupFactor(dvp, side, pos, stat) {
+  const allowed = dvp[side]?.[pos]?.[stat], base = dvp.base?.[pos]?.[stat], n = side === 'a' ? dvp.nA : dvp.nB;
+  if (!allowed || !base) return 1;
+  return 1 + (allowed / base - 1) * Math.min(1, n / 15);
+}
+const softness = f => f >= 1.06 ? ['soft', 'soft'] : f <= 0.94 ? ['tough', 'tough'] : ['avg', 'average'];
+
+// A player's season profile from his team's box scores (works for bench players too).
+function playerProfile(games, pid) {
+  const gs = games.map(g => g.mine.find(p => p.id === pid)?.g).filter(Boolean).filter(g => g.min > 0);
+  if (!gs.length) return null;
+  const sum = k => gs.reduce((s, g) => s + g[k], 0);
+  const min = sum('min');
+  const per36 = k => min ? sum(k) / min * 36 : 0;
+  const tsa = 2 * (sum('fga') + 0.44 * sum('fta'));
+  return { n: gs.length, min: min / gs.length, stl: sum('stl') / gs.length, blk: sum('blk') / gs.length, dreb: sum('dreb') / gs.length,
+    pm: sum('pm') / gs.length, pm36: per36('pm'), stocks36: per36('stl') + per36('blk'), pts36: per36('pts'), ts: tsa ? sum('pts') / tsa : NaN };
+}
+
 function vsOpp(pid, oppAbbr) {
   const g = (S.gamelogs[pid] || []).filter(x => x.opp === oppAbbr);
   return g.length ? g : null;
 }
 
+// ---- "Why" explanations for the ratings (shown when a number is tapped)
+const sgn = v => (v >= 0 ? '+' : '') + fmt1(v);
+const whyLi = (icon, text) => `<li><span class="why-ic">${icon}</span><span>${text}</span></li>`;
+function teamTrend(games, key) {   // points per game in the last 10 vs the whole season, from box scores
+  const pts = g => g[key].reduce((s, p) => s + p.g.pts, 0);
+  const all = avg(games, pts), last = avg(games.slice(0, 10), pts);
+  return { all, last, n10: Math.min(10, games.length) };
+}
+function topScorersVs(games, pos, k = 3) {   // opposing players at a position who scored most against this team
+  const by = {};
+  for (const g of games) for (const p of g.theirs) if (pos3(p.pos) === pos) {
+    const o = by[p.id] ||= { name: p.name, pts: 0, n: 0 }; o.pts += p.g.pts; o.n++;
+  }
+  return Object.values(by).map(o => ({ ...o, avg: o.pts / o.n })).sort((a, b) => b.pts - a.pts).slice(0, k);
+}
+function ratingWhy(key) {
+  const R = S.gpR; if (!R) return '';
+  const [kind, side, a1, a2] = key.split(':');
+  const T = side === 'a' ? R.A : R.H, r = R.lg.teams[T.id], L = R.lg.lg, games = side === 'a' ? R.boxA : R.boxH;
+  const n = L.n, out = [];
+  if (kind === 'drtg') {
+    out.push(whyLi('ℹ', `${esc(T.abbr)} allow <b>${fmt1(r.paPg)}</b> points a game on about <b>${fmt1(r.pace)}</b> possessions, which works out to <b>${fmt1(r.drtg)}</b> per 100 possessions.`));
+    const d = r.drtg - L.drtg;
+    out.push(whyLi(d <= 0 ? '▲' : '▼', `That's ${fmt1(Math.abs(d))} ${d <= 0 ? 'better' : 'worse'} than the league average (${fmt1(L.drtg)}), ${ord(r.drRank)} of ${n}.`));
+    if (r.pace < L.pace - 1.5) out.push(whyLi('•', `They play slow (${ord(r.paceRank)} in pace), so their points allowed per game look better than the rating alone.`));
+    else if (r.pace > L.pace + 1.5) out.push(whyLi('•', `They play fast (${ord(r.paceRank)} in pace), so they give up more points a game than the rating alone suggests.`));
+    const t = teamTrend(games, 'theirs');
+    if (t.n10 >= 5 && Math.abs(t.last - t.all) >= 2) out.push(whyLi(t.last > t.all ? '⚠' : '▲', `Trend: ${t.last > t.all ? 'getting worse' : 'tightening up'}. They've allowed ${fmt1(t.last)} a game over the last ${t.n10}, vs ${fmt1(t.all)} for the season.`));
+    const weak = POSITIONS.map(p => [p, matchupFactor(R.dvp, side, p, 'pts')]).sort((x, y) => y[1] - x[1])[0];
+    if (weak[1] >= 1.04) out.push(whyLi('•', `Weak spot: ${POS_NAMES[weak[0]].toLowerCase()} score ${Math.round((weak[1] - 1) * 100)}% more than average against them.`));
+  } else if (kind === 'ortg') {
+    out.push(whyLi('ℹ', `${esc(T.abbr)} score <b>${fmt1(r.pf / r.gp)}</b> points a game on about <b>${fmt1(r.pace)}</b> possessions, which works out to <b>${fmt1(r.ortg)}</b> per 100.`));
+    const d = r.ortg - L.ortg;
+    out.push(whyLi(d >= 0 ? '▲' : '▼', `That's ${fmt1(Math.abs(d))} ${d >= 0 ? 'better' : 'worse'} than the league average (${fmt1(L.ortg)}), ${ord(r.orRank)} of ${n}.`));
+    const t = teamTrend(games, 'mine');
+    if (t.n10 >= 5 && Math.abs(t.last - t.all) >= 2) out.push(whyLi(t.last > t.all ? '▲' : '▼', `Trend: scoring ${fmt1(t.last)} a game over the last ${t.n10}, vs ${fmt1(t.all)} for the season.`));
+  } else if (kind === 'pace') {
+    out.push(whyLi('ℹ', `Pace is possessions per game. ${esc(T.abbr)} average <b>${fmt1(r.pace)}</b>; the league average is ${fmt1(L.pace)}.`));
+    out.push(whyLi('•', r.pace >= L.pace ? `A faster game means more shots for everyone, which helps overs on both sides.` : `A slower game means fewer shots for everyone, which can drag down overs on both sides.`));
+  } else if (kind === 'pa') {
+    const d = r.paPg - L.paPg;
+    out.push(whyLi(d <= 0 ? '▲' : '▼', `${esc(T.abbr)} allow ${fmt1(r.paPg)} points a game, ${fmt1(Math.abs(d))} ${d <= 0 ? 'fewer' : 'more'} than the league average (${fmt1(L.paPg)}).`));
+    out.push(whyLi('•', `This mixes defense and pace together; the defensive rating takes pace out.`));
+  } else if (kind === 'dvp') {
+    const pos = a1, stat = a2, lab = { pts: 'points', reb: 'rebounds', ast: 'assists', tpm: '3s' }[stat];
+    const allowed = R.dvp[side][pos][stat], base = R.dvp.base[pos][stat], ng = side === 'a' ? R.dvp.nA : R.dvp.nB, f = matchupFactor(R.dvp, side, pos, stat);
+    out.push(whyLi('ℹ', `Opposing ${POS_NAMES[pos].toLowerCase()} combine for <b>${fmt1(allowed)}</b> ${lab} a game against ${esc(T.abbr)}; a league-average team gives up ${fmt1(base)}.`));
+    const raw = Math.round((allowed / base - 1) * 100), shown = Math.round((f - 1) * 100);
+    if (raw !== shown) out.push(whyLi('•', `The raw gap is ${raw >= 0 ? '+' : ''}${raw}%; it's shown as ${shown >= 0 ? '+' : ''}${shown}% because only ${ng} games are in (pulled toward average until 15 games).`));
+    if (stat === 'pts') {
+      const top = topScorersVs(games, pos);
+      if (top.length) out.push(whyLi('•', `Who did it: ${top.map(o => `${esc(o.name)} ${fmt1(o.avg)}${o.n > 1 ? ` (${o.n}g)` : ''}`).join(' · ')}.`));
+    }
+    out.push(whyLi('⚠', `ESPN only tags players G, F or C, so wings and stretch bigs can land in different groups. Read it as a lean, not a rule.`));
+  } else if (kind === 'proj') {
+    const pid = a1, p = (S.rosters[T.id]?.players || []).find(x => x.id === pid);
+    const defSide = side === 'a' ? 'b' : 'a', Opp = side === 'a' ? R.H : R.A;
+    const mp = p && matchupProj(p, defSide);
+    if (!mp) return '';
+    const g = last5(pid);
+    out.push(whyLi('ℹ', `${esc(p.name)} averages <b>${fmt1(mp.base)}</b> points in his last ${g.length} (${g.map(x => x.pts).join(', ')}).`));
+    out.push(whyLi(mp.f >= 1 ? '▲' : '▼', `${esc(Opp.abbr)} give up ${Math.abs(Math.round((mp.f - 1) * 100))}% ${mp.f >= 1 ? 'more' : 'less'} than average to ${POS_NAMES[mp.pos].toLowerCase()}, so ${fmt1(mp.base)} × ${mp.f.toFixed(2)} = <b>${fmt1(mp.proj)}</b>.`));
+    const vs = vsOpp(pid, Opp.abbr);
+    if (vs?.length) out.push(whyLi('•', `Against ${esc(Opp.abbr)} this season: ${vs.map(x => x.pts).join(', ')} pts.`));
+    out.push(whyLi('⚠', `Doesn't account for minutes changes, injuries or who's actually guarding him.`));
+  }
+  return out.length ? `<ul class="why-list">${out.join('')}</ul>` : '';
+}
+const whyBox = key => S.rtOpen === key ? `<div class="rt-why">${ratingWhy(key)}</div>` : '';
+function toggleWhy(key) { S.rtOpen = S.rtOpen === key ? null : key; renderRatings(); S.gpMu?.(); }   // one box open at a time
+
+// Team ratings + defense vs position for the game being previewed.
+function renderRatings() {
+  const R = S.gpR; if (!R) return;
+  const { lg, dvp, A, H } = R;
+  const n = lg.lg.n;
+  const card = (T, side) => {
+    const r = lg.teams[T.id];
+    if (!r?.drtg) return `<div class="rt-card muted">No season totals yet for ${esc(T.name)}.</div>`;
+    const tier = (rank) => rank <= 10 ? 'good' : rank > n - 10 ? 'bad' : 'mid';
+    const rows = POSITIONS.map(pos => `<tr><td class="l"><b>${pos}</b> <span class="muted">${POS_NAMES[pos]}</span></td>${POS_STATS.map(s => {
+      const f = matchupFactor(dvp, side, pos, s), [cls] = softness(f);
+      const k = `dvp:${side}:${pos}:${s}`;
+      return `<td class="dvp-${cls} why-able ${S.rtOpen === k ? 'on' : ''}" data-why="${k}">${fmt1(dvp[side][pos][s])}
+        <small>${f >= 1 ? '+' : ''}${Math.round((f - 1) * 100)}%</small></td>`;
+    }).join('')}</tr>`).join('');
+    const tile = (kind, cls, label, val, sub) => { const k = `${kind}:${side}`;
+      return `<div class="rt-n ${cls} why-able ${S.rtOpen === k ? 'on' : ''}" data-why="${k}"><span>${label} <i class="why-q">?</i></span><b>${val}</b><small>${sub}</small></div>`; };
+    const openHere = S.rtOpen && S.rtOpen.split(':')[1] === side && !S.rtOpen.startsWith('proj');
+    return `<div class="rt-card">
+      <div class="rt-head"><img src="${T.logo}" alt=""><b>${esc(T.name)}</b> <span class="muted">· ${side === 'a' ? dvp.nA : dvp.nB} games</span></div>
+      <div class="rt-nums">
+        ${tile('drtg', tier(r.drRank), 'Defensive rating', fmt1(r.drtg), `${ord(r.drRank)} of ${n}`)}
+        ${tile('ortg', tier(r.orRank), 'Offensive rating', fmt1(r.ortg), `${ord(r.orRank)} of ${n}`)}
+        ${tile('pace', '', 'Pace', fmt1(r.pace), `${ord(r.paceRank)} fastest`)}
+        ${tile('pa', '', 'Allows / game', fmt1(r.paPg), 'points')}
+      </div>
+      ${openHere && !S.rtOpen.startsWith('dvp') ? whyBox(S.rtOpen) : ''}
+      <div class="table-wrap"><table class="dvp"><thead><tr><th class="l">Allows to…</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${openHere && S.rtOpen.startsWith('dvp') ? whyBox(S.rtOpen) : ''}
+    </div>`;
+  };
+  $('#gp-ratings').innerHTML = `<div class="rt-grid">${card(A, 'a')}${card(H, 'b')}</div>
+    <p class="muted gp-note">Ratings are points scored / allowed per 100 possessions this season (lower defensive rating = better defense; 1st = best).
+      "Allows to" = what each defense gives up per game to all opposing guards, forwards or centers combined; the % compares it with ${dvp.baseGames ? `the league average (${Math.round(dvp.baseGames)} games, last 10 days)` : 'the average across both teams\' games'}.
+      <span class="dvp-soft">Green = soft</span> (good for overs), <span class="dvp-tough">red = tough</span>. Tap any number to see why. Computed from ESPN box scores.</p>`;
+  $$('#gp-ratings [data-why]').forEach(el => el.onclick = () => toggleWhy(el.dataset.why));
+}
+
+// Matchup-adjusted projection: his last-5 average scaled by how much the opposing defense allows to his position.
+function matchupProj(p, defSide, stat = 'pts') {
+  const R = S.gpR, g = last5(p.id), pos = pos3(p.espnPos || p.pos);
+  if (!R || !g?.length || !pos) return null;
+  const f = matchupFactor(R.dvp, defSide, pos, stat);
+  const base = avg(g, x => x[stat]);
+  return { proj: base * f, base, f, pos };
+}
+const profileOf = (p, teamSide) => S.gpR ? playerProfile(teamSide === 'a' ? S.gpR.boxA : S.gpR.boxH, p.id) : null;
+
 function renderMatchups(A, H, fa, fh) {
   const side = (p, team, opp, right) => {
     if (!p) return `<div class="mu-p ${right ? 'right' : ''} muted">No healthy player listed</div>`;
     const g = last5(p.id), vs = vsOpp(p.id, opp.abbr);
+    const mySide = team === A ? 'a' : 'b', defSide = mySide === 'a' ? 'b' : 'a';
+    const mp = matchupProj(p, defSide), pr = profileOf(p, mySide);
     return `<div class="mu-p ${right ? 'right' : ''}" data-team="${team.id}" data-player="${p.id}">
       <img src="${p.headshot}" alt="" onerror="this.style.visibility='hidden'">
       <div><div class="mu-name">${starterMark(p)}${esc(p.name)} ${banMark(p.id, p.name)}${injBadge(p.injury)}</div>
         <div class="mu-stats">L5: ${statLine(g)}</div>
+        ${mp ? `<div class="mu-proj why-able ${S.rtOpen === `proj:${mySide}:${p.id}` ? 'on' : ''}" data-why="proj:${mySide}:${p.id}">Vs ${esc(opp.abbr)} D: <b>${fmt1(mp.proj)} pts</b> projected <span class="dvp-${softness(mp.f)[0]}">(${mp.f >= 1 ? '+' : ''}${Math.round((mp.f - 1) * 100)}%, ${softness(mp.f)[1]} vs ${POS_NAMES[mp.pos].toLowerCase()})</span> <i class="why-q">?</i></div>
+          ${whyBox(`proj:${mySide}:${p.id}`)}` : ''}
+        ${pr ? `<div class="mu-def">Def: ${fmt1(pr.stl)} stl · ${fmt1(pr.blk)} blk · ${fmt1(pr.dreb)} dreb · <span class="${pr.pm >= 0 ? 'win' : 'loss'}">${pr.pm >= 0 ? '+' : ''}${fmt1(pr.pm)} +/-</span></div>` : ''}
         ${vs ? `<div class="mu-vs">vs ${esc(opp.abbr)} this season (${vs.length}g): ${fmt1(avg(vs, x => x.pts))} pts · ${fmt1(avg(vs, x => x.reb))} reb · ${fmt1(avg(vs, x => x.ast))} ast</div>` : ''}
       </div></div>`;
   };
@@ -1072,6 +1315,9 @@ function renderMatchups(A, H, fa, fh) {
     ${SLOTS.map(s => `${side(fa[s], A, H, false)}<div class="mu-slot">${s}</div>${side(fh[s], H, A, true)}`).join('')}
   </div>`;
   $$('#gp-matchups .mu-p[data-player]').forEach(el => el.onclick = () => openPlayer(el.dataset.team, el.dataset.player));
+  S.gpMu = () => renderMatchups(A, H, fa, fh);
+  $$('#gp-matchups [data-why]').forEach(el => el.onclick = e => { e.stopPropagation(); toggleWhy(el.dataset.why); });
+  $$('#gp-matchups .rt-why').forEach(el => el.onclick = e => e.stopPropagation());
 }
 
 function renderGameRoster(T, Opp, roster, key) {
@@ -1079,9 +1325,19 @@ function renderGameRoster(T, Opp, roster, key) {
   const rows = roster.players.map(p => ({ p, g: last5(p.id) }))
     .sort((x, y) => isOut(x.p) - isOut(y.p) || (avg(y.g || [], g => g.min) || 0) - (avg(x.g || [], g => g.min) || 0));
   const A = (g, f) => g?.length ? fmt1(avg(g, f)) : g ? '–' : '…';
+  const mySide = key === 'a' ? 'a' : 'b', defSide = mySide === 'a' ? 'b' : 'a';
+  const rated = !!S.gpR;
   const body = rows.map(({ p, g }) => {
     const vs = vsOpp(p.id, Opp.abbr);
-    const detail = open.has(p.id) && g?.length ? `<tr class="gp-detail"><td colspan="9"><table class="mini">
+    const mp = matchupProj(p, defSide), pr = profileOf(p, mySide);
+    const ratingCells = `<td class="proj ${mp ? 'dvp-' + softness(mp.f)[0] : ''}" title="${mp ? `Last-5 ${fmt1(mp.base)} × ${Opp.abbr} defense vs ${POS_NAMES[mp.pos].toLowerCase()} (${mp.f >= 1 ? '+' : ''}${Math.round((mp.f - 1) * 100)}%)` : ''}">${mp ? fmt1(mp.proj) : rated ? '–' : '…'}</td>
+      <td>${pr ? fmt1(pr.stl) : rated ? '–' : '…'}</td><td>${pr ? fmt1(pr.blk) : rated ? '–' : '…'}</td><td>${pr ? fmt1(pr.dreb) : rated ? '–' : '…'}</td>
+      <td class="${pr ? (pr.pm >= 0 ? 'win' : 'loss') : ''}">${pr ? (pr.pm >= 0 ? '+' : '') + fmt1(pr.pm) : rated ? '–' : '…'}</td>`;
+    const detail = open.has(p.id) && g?.length ? `<tr class="gp-detail"><td colspan="14">
+        ${mp ? `<div class="rt-why"><b>Why ${fmt1(mp.proj)} projected points</b>${ratingWhy(`proj:${mySide}:${p.id}`)}</div>` : ''}
+        ${pr ?`<div class="mu-def">Season profile (${pr.n} games): ${fmt1(pr.min)} min · ${fmt1(pr.pts36)} pts per 36 · ${Number.isFinite(pr.ts) ? Math.round(pr.ts * 100) + '% TS' : ''} ·
+          ${fmt1(pr.stocks36)} steals+blocks per 36 · ${pr.pm36 >= 0 ? '+' : ''}${fmt1(pr.pm36)} +/- per 36</div>` : ''}
+        <table class="mini">
         <thead><tr><th class="l">Date</th><th class="l">Opp</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th><th>PRA</th><th>FG</th></tr></thead>
         <tbody>${g.map(x => `<tr><td class="l">${fmtDate(x.date)}</td><td class="l">${x.atVs} ${esc(x.opp)} <span class="${x.result === 'W' ? 'win' : 'loss'}">${esc(x.result)}</span></td>
           <td>${x.min}</td><td>${x.pts}</td><td>${x.reb}</td><td>${x.ast}</td><td>${x.tpm}</td><td>${x.pts + x.reb + x.ast}</td><td>${x.fgm}-${x.fga}</td></tr>`).join('')}</tbody></table>
@@ -1092,13 +1348,18 @@ function renderGameRoster(T, Opp, roster, key) {
       <td class="l muted">${esc(p.espnPos || '')}</td>
       <td>${A(g, x => x.min)}</td><td><b>${A(g, x => x.pts)}</b></td><td>${A(g, x => x.reb)}</td><td>${A(g, x => x.ast)}</td>
       <td>${A(g, x => x.tpm)}</td><td>${A(g, x => x.pts + x.reb + x.ast)}</td>
+      ${ratingCells}
       <td class="muted">${vs ? fmt1(avg(vs, x => x.pts)) : '–'}</td></tr>${detail}`;
   }).join('');
   const box = document.getElementById(`gp-r-${key}`) || (() => {
     const d = document.createElement('div'); d.id = `gp-r-${key}`; d.className = 'gp-roster'; $('#gp-rosters').appendChild(d); return d;
   })();
   box.innerHTML = `<h4 style="--tc:${T.color}"><img src="${T.logo}" alt="">${esc(T.name)}</h4>
-    <div class="table-wrap"><table><thead><tr><th class="l">Player</th><th class="l">Pos</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th><th>PRA</th>
+    <div class="table-wrap"><table><thead>
+      <tr class="grp"><th colspan="8" class="l">Last 5 games</th><th>Tonight</th><th colspan="4">Defense · season per game</th><th></th></tr>
+      <tr><th class="l">Player</th><th class="l">Pos</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th><th>PRA</th>
+      <th title="Last-5 points adjusted for how much ${esc(Opp.name)} allows to his position">Proj PTS</th>
+      <th>STL</th><th>BLK</th><th>DREB</th><th title="Average plus/minus: team points minus opponent points while he's on the floor">+/-</th>
       <th title="Points per game against ${esc(Opp.name)} this season">vs ${esc(Opp.abbr)}</th></tr></thead><tbody>${body}</tbody></table></div>`;
   $$('.gp-row', box).forEach(r => r.onclick = () => {
     open.has(r.dataset.pid) ? open.delete(r.dataset.pid) : open.add(r.dataset.pid);
@@ -1487,6 +1748,7 @@ function showSharedBanned() {
   initInjuryTab();
   initBannedTab();
   initSlip();
+  initOdds();
   $('#ban-share').onclick = shareBanned;
   const fromHash = () => { const h = location.hash.slice(1); if (h && document.getElementById(`tab-${h}`)) showTab(h); };
   if (showSharedBanned()) showTab('banned');   // a friend's shared banned-list link

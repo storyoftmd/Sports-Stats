@@ -9,7 +9,9 @@ function ttlFor(u) {
   if (/\/news/.test(u)) return 300;
   if (/scoreboard/.test(u)) return 60;
   if (/gamelog|schedule/.test(u)) return 600;
-  if (/summary/.test(u)) return 900;
+  if (/summary/.test(u)) return 21600;            // only finished games are looked up: their box scores don't change
+  if (/standings/.test(u)) return 3600;
+  if (/\/statistics/.test(u)) return 21600;       // season team / player totals
   if (/roster|depthchart/.test(u)) return 21600;
   return 86400;
 }
