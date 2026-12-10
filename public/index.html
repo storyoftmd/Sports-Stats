@@ -28,6 +28,7 @@
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="home" role="tab">Home<small>Today &amp; latest news</small></button>
       <button class="tab" data-tab="game" role="tab">Today's Games<small>Matchups &amp; last 5</small></button>
+      <button class="tab" data-tab="picks" role="tab">Game Picks<small>Best bets by matchup</small></button>
       <button class="tab" data-tab="teams" role="tab">Teams &amp; Rosters<small>All 30 teams</small></button>
       <button class="tab" data-tab="player" role="tab">Player Form<small>Last 5 / 10 games</small></button>
       <button class="tab" data-tab="h2h" role="tab">Head-to-Head<small>Past meetings</small></button>
@@ -126,6 +127,18 @@
       <div id="inj-official"></div>
       <h3 class="section-title">Injury notes &amp; return timelines <span class="muted">(ESPN / RotoWire)</span></h3>
       <div id="inj-notes"></div>
+    </section>
+
+    <!-- GAME PICKS -->
+    <section class="panel" id="tab-picks">
+      <div class="page-intro"><h2>Game Picks</h2>
+        <p>Pick a matchup and get the best-looking points, rebounds, assists and 3-pointer props for both teams, ranked. Tap any pick to see his last 5 games and why it made the list.</p></div>
+      <h3 class="section-title">Today's games</h3>
+      <div class="pk-games" id="pk-games">Loading today's games…</div>
+      <div class="pk-any"><span class="muted">Or any two teams:</span>
+        <select id="pk-a" aria-label="Away team"></select><span class="muted">at</span><select id="pk-h" aria-label="Home team"></select>
+        <button class="btn" id="pk-go">Get picks</button><span class="loss" id="pk-msg"></span></div>
+      <div id="pk-view"><p class="empty">Choose a game above to see its picks.</p></div>
     </section>
 
     <!-- ODDS CALCULATOR -->

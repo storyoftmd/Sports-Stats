@@ -52,6 +52,7 @@ function showTab(name) {
   $$('.panel').forEach(p => p.classList.toggle('active', p.id === `tab-${name}`));
   if (name === 'injuries' && !S.injLoadedAt) S.injLoadP = loadInjuries();
   if (name === 'banned') { renderBanned(); loadPlayerIndex(); }
+  if (name === 'picks') initPicksTab();
   if ((name === 'home' || name === 'game') && Date.now() - (S.homeAt || 0) > HOME_REFRESH_MS) loadHome();
   window.scrollTo({ top: 0 });
 }
@@ -754,6 +755,194 @@ async function goToInjuryChange(it, date) {
     await new Promise(r => setTimeout(r, 250));
   }
 }
+// ---------------------------------------------------------------- GAME PICKS (own tab)
+// For one matchup: every rotation player's PTS / REB / AST / 3PM, scored on recent form, hit rate vs an estimated line,
+// and how the opposing defense treats his position. Each pick is backed by his last 5 games.
+const PICK_STATS = [   // key, label, game-log field, defense-by-position field, min season avg, scale
+  { k: 'PTS', f: g => g.pts, d: 'pts', min: 8, scale: 6 },
+  { k: 'REB', f: g => g.reb, d: 'reb', min: 3.5, scale: 3 },
+  { k: 'AST', f: g => g.ast, d: 'ast', min: 2.5, scale: 2.5 },
+  { k: '3PM', f: g => g.tpm, d: 'tpm', min: 1.2, scale: 1.2 },
+];
+const pickLineKey = (pid, k) => `${pid}|${k}`;
+function scorePick(p, st, games, factor, lineOverride) {
+  const season = games, l5 = games.slice(0, 5), l10 = games.slice(0, 10);
+  const s = avg(season, st.f), a5 = avg(l5, st.f), a10 = avg(l10, st.f);
+  const line = lineOverride ?? Math.max(0.5, Math.floor(s) + 0.5);   // nearest half-point, like a book's line: 1.2 -> 1.5, 21.7 -> 21.5
+  const proj = (0.5 * a5 + 0.3 * a10 + 0.2 * s) * factor;
+  const side = proj >= line ? 'over' : 'under';
+  const hit = g => side === 'over' ? st.f(g) > line : st.f(g) < line;
+  const h5 = l5.filter(hit).length, h10 = l10.filter(hit).length;
+  const e = Math.min(1, Math.abs(proj - line) / st.scale);
+  const score = Math.round(40 * e + 35 * (h10 / l10.length) + 25 * (h5 / l5.length));
+  return { p, st, s, a5, a10, line, proj, side, h5, h10, n5: l5.length, n10: l10.length, factor, score,
+    custom: lineOverride != null };
+}
+const pickTier = sc => sc >= 72 ? ['strong', 'Strong'] : sc >= 60 ? ['good', 'Good'] : ['lean', 'Lean'];
+
+async function buildPicks(A, H) {
+  const view = $('#pk-view');
+  const key = `${A.id}-${H.id}`;
+  S.pk = { key, A, H, picks: null };
+  view.innerHTML = loading(`Loading ${esc(A.name)} and ${esc(H.name)}…`);
+  let ra, rh;
+  try { [ra, rh] = await Promise.all([loadRoster(A.id), loadRoster(H.id)]); } catch (e) { view.innerHTML = errBox(e); return; }
+  const players = [...ra.players.map(p => ({ p, T: A, O: H, side: 'a' })), ...rh.players.map(p => ({ p, T: H, O: A, side: 'b' }))]
+    .filter(x => !isOut(x.p) && !/doubtful/i.test(String(x.p.injury?.status || x.p.injury || '')));
+  let done = 0;
+  const progress = () => { if (S.pk?.key === key) view.innerHTML = `<div class="spots-progress"><div style="width:${Math.round(done / (players.length + 1) * 100)}%"></div></div>
+    <p class="muted">Checking ${done} of ${players.length} players and both defenses…</p>`; };
+  progress();
+  const defP = Promise.all([loadTeamBox(A.id), loadTeamBox(H.id), loadLeagueBaseline().catch(() => null)])
+    .then(([bA, bH, base]) => defenseVsPosition(bA, bH, base)).catch(() => null);
+  await pool(players, 6, async x => { await loadGamelog(x.p.id).catch(() => { }); done++; progress(); });
+  const dvp = await defP;
+  if (S.pk?.key !== key) return;
+  S.pk.dvp = dvp; S.pk.players = players;
+  computePicks();
+}
+function computePicks() {
+  const P = S.pk; if (!P?.players) return;
+  S.pkLines ||= {};
+  const out = [];
+  for (const x of P.players) {
+    const games = (S.gamelogs[x.p.id] || []).filter(g => g.min > 0);
+    if (games.length < 8) continue;
+    const l5min = avg(games.slice(0, 5), g => g.min);
+    if (l5min < 15) continue;   // fringe rotation: too random
+    const pos = pos3(x.p.espnPos || x.p.pos);
+    for (const st of PICK_STATS) {
+      if (!(avg(games, st.f) >= st.min)) continue;
+      const defSide = x.side === 'a' ? 'b' : 'a';
+      const factor = P.dvp && pos ? matchupFactor(P.dvp, defSide, pos, st.d) : 1;
+      const r = scorePick(x.p, st, games, factor, S.pkLines[pickLineKey(x.p.id, st.k)]);
+      Object.assign(r, { T: x.T, O: x.O, pos, games, l5min, smin: avg(games, g => g.min) });
+      out.push(r);
+    }
+  }
+  P.picks = out.sort((a, b) => b.score - a.score);
+  renderPicks();
+}
+
+function pickReasons(r) {
+  const out = [], { st, games, side } = r, l5 = games.slice(0, 5);
+  const word = side === 'over' ? 'over' : 'under';
+  const d5 = r.a5 - r.s;
+  out.push(whyLi(Math.sign(d5) === (side === 'over' ? 1 : -1) ? '▲' : '•', `Averaging <b>${fmt1(r.a5)}</b> ${st.k} in his last 5 and ${fmt1(r.a10)} in his last 10, vs <b>${fmt1(r.s)}</b> for the season.`));
+  out.push(whyLi(r.h10 / r.n10 >= 0.6 ? '▲' : '⚠', `Went ${word} ${r.line} in <b>${r.h5} of ${r.n5}</b> recent games and ${r.h10} of ${r.n10} over the last 10.`));
+  if (r.pos && Math.abs(r.factor - 1) >= 0.03) {
+    const good = (r.factor > 1) === (side === 'over');
+    out.push(whyLi(good ? '▲' : '⚠', `${esc(r.O.abbr)} give up ${Math.abs(Math.round((r.factor - 1) * 100))}% ${r.factor > 1 ? 'more' : 'less'} ${st.k} than average to ${POS_NAMES[r.pos].toLowerCase()}.`));
+  } else if (r.pos) out.push(whyLi('•', `${esc(r.O.abbr)} are about average defending ${POS_NAMES[r.pos].toLowerCase()} on ${st.k}.`));
+  const dm = r.l5min - r.smin;
+  if (Math.abs(dm) >= 3) out.push(whyLi((dm > 0) === (side === 'over') ? '▲' : '⚠', `Minutes ${dm > 0 ? 'up' : 'down'}: ${fmt1(r.l5min)} a game lately vs ${fmt1(r.smin)} for the season.`));
+  const vs = games.filter(g => g.opp === r.O.abbr);
+  if (vs.length) out.push(whyLi('•', `Against ${esc(r.O.abbr)} this season: ${vs.map(g => st.f(g)).join(', ')} ${st.k}.`));
+  const spread = Math.max(...l5.map(st.f)) - Math.min(...l5.map(st.f));
+  if (spread >= r.st.scale * 2.5) out.push(whyLi('⚠', `Up-and-down lately (${l5.map(st.f).join(', ')}), so this one carries more risk.`));
+  out.push(whyLi('•', `Projection ${fmt1(r.proj)} = recent form weighted toward the last 5${Math.abs(r.factor - 1) >= 0.01 ? `, × ${r.factor.toFixed(2)} for the matchup` : ''}.`));
+  return `<ul class="why-list">${out.join('')}</ul>`;
+}
+
+function renderPicks() {
+  const P = S.pk, view = $('#pk-view');
+  if (!P?.picks) return;
+  const f = S.pkFilter ||= { stat: 'ALL', side: 'both', perPlayer: true };
+  let list = P.picks.filter(r => (f.stat === 'ALL' || r.st.k === f.stat) && (f.side === 'both' || r.side === f.side));
+  if (f.perPlayer && f.stat === 'ALL') { const seen = new Set(); list = list.filter(r => !seen.has(r.p.id) && seen.add(r.p.id)); }
+  const shown = list.slice(0, S.pkMore ? 60 : 12);
+  S.pkOpen ||= new Set();
+  const card = r => {
+    const k = pickLineKey(r.p.id, r.st.k), open = S.pkOpen.has(k), [tc, tl] = pickTier(r.score), l5 = r.games.slice(0, 5);
+    const val = g => r.st.f(g), hit = g => r.side === 'over' ? val(g) > r.line : val(g) < r.line;
+    return `<div class="pk-card ${r.side} ${open ? 'open' : ''}" data-k="${k}">
+      <div class="pk-top">
+        <img src="${r.p.headshot}" alt="" onerror="this.style.visibility='hidden'">
+        <div class="pk-who"><div>${r.pos ? `<span class="pos-tag pos-${r.pos}">${r.pos}</span>` : ''}<b>${esc(r.p.name)}</b> ${banMark(r.p.id, r.p.name)}${injBadge(r.p.injury)}</div>
+          <div class="muted">${esc(r.T.abbr)} ${r.T === P.H ? 'vs' : '@'} ${esc(r.O.abbr)}</div></div>
+        <div class="pk-call"><span class="pk-side">${r.side === 'over' ? 'Over' : 'Under'}</span> <b>${r.line}</b> ${r.st.k}
+          <div class="pk-tier ${tc}">${tl} · ${r.score}</div></div>
+      </div>
+      <div class="pk-strip">
+        ${l5.map(g => `<span class="${hit(g) ? 'hit' : 'miss'}" title="${fmtDate(g.date)} ${g.atVs} ${esc(g.opp)}">${val(g)}</span>`).join('')}
+        <span class="pk-sum">${r.h5}/${r.n5} last 5 · ${r.h10}/${r.n10} last 10 · proj ${fmt1(r.proj)}</span>
+      </div>
+      ${open ? `<div class="pk-more">
+        <div class="pk-why">${pickReasons(r)}</div>
+        <table class="mini"><thead><tr><th class="l">Date</th><th class="l">Opp</th><th>MIN</th><th>${r.st.k}</th><th>vs ${r.line}</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th></tr></thead>
+          <tbody>${l5.map(g => `<tr><td class="l">${fmtDate(g.date)}</td><td class="l">${g.atVs} ${esc(g.opp)} <span class="${g.result === 'W' ? 'win' : 'loss'}">${esc(g.result || '')}</span></td>
+            <td>${g.min}</td><td><b>${val(g)}</b></td><td class="${hit(g) ? 'win' : 'loss'}">${hit(g) ? '✓' : '✗'}</td><td>${g.pts}</td><td>${g.reb}</td><td>${g.ast}</td><td>${g.tpm}</td></tr>`).join('')}</tbody></table>
+        <div class="pk-actions">
+          <label>Your book's line <input type="number" step="0.5" min="0" value="${r.line}" data-line="${k}" inputmode="decimal"></label>
+          ${r.custom ? `<button class="btn ghost sm" data-reset="${k}">Use estimate</button>` : ''}
+          <button class="btn sm" data-slip="${k}">+ ${r.side === 'over' ? 'Over' : 'Under'} ${r.line} to slip</button>
+          <button class="btn ghost sm" data-player="${r.p.id}" data-team="${r.T.id}">Player page →</button>
+        </div></div>` : ''}
+    </div>`;
+  };
+  const chip = (grp, v, label) => `<button class="chip ${f[grp] === v ? 'on' : ''}" data-f="${grp}" data-v="${v}">${label}</button>`;
+  view.innerHTML = `
+    <div class="pk-head"><img src="${P.A.logo}" alt=""><b>${esc(P.A.name)}</b><span class="muted">at</span><b>${esc(P.H.name)}</b><img src="${P.H.logo}" alt=""></div>
+    <div class="pk-filters">
+      <div class="chips">${chip('stat', 'ALL', 'All stats')}${chip('stat', 'PTS', 'Points')}${chip('stat', 'REB', 'Rebounds')}${chip('stat', 'AST', 'Assists')}${chip('stat', '3PM', '3-pointers')}</div>
+      <div class="chips">${chip('side', 'both', 'Overs + unders')}${chip('side', 'over', 'Overs')}${chip('side', 'under', 'Unders')}</div>
+    </div>
+    ${shown.length ? `<div class="pk-list">${shown.map(card).join('')}</div>` : '<p class="empty">No picks match these filters.</p>'}
+    ${list.length > shown.length ? `<button class="btn ghost" id="pk-more">Show ${Math.min(60, list.length) - shown.length} more</button>` : ''}
+    <p class="muted gp-note">How picks are made: the line is <b>estimated</b> from each player's season average (type your book's real line on any pick to re-check it).
+      Projection = last 5 (50%), last 10 (30%) and season (20%), adjusted for how ${esc(P.A.abbr)} and ${esc(P.H.abbr)} defend each position.
+      Score (0–100) mixes how far the projection clears the line with how often he's cleared it in the last 5 and 10 games.
+      Players listed Out or Doubtful and anyone under 15 minutes lately are left out. For research only; nothing here is a sure thing.</p>`;
+  $$('#pk-view [data-f]').forEach(b => b.onclick = () => { f[b.dataset.f] = b.dataset.v; S.pkMore = false; renderPicks(); });
+  $('#pk-more')?.addEventListener('click', () => { S.pkMore = true; renderPicks(); });
+  $$('#pk-view .pk-card').forEach(c => c.onclick = e => {
+    if (e.target.closest('.pk-actions, a')) return;
+    const k = c.dataset.k; S.pkOpen.has(k) ? S.pkOpen.delete(k) : S.pkOpen.add(k); renderPicks();
+  });
+  $$('#pk-view [data-line]').forEach(inp => inp.onchange = () => {
+    const v = parseFloat(inp.value);
+    if (Number.isFinite(v) && v >= 0) S.pkLines[inp.dataset.line] = v; else delete S.pkLines[inp.dataset.line];
+    computePicks();
+  });
+  $$('#pk-view [data-reset]').forEach(b => b.onclick = () => { delete S.pkLines[b.dataset.reset]; computePicks(); });
+  $$('#pk-view [data-slip]').forEach(b => b.onclick = () => {
+    const r = P.picks.find(x => pickLineKey(x.p.id, x.st.k) === b.dataset.slip);
+    Slip.add({ playerId: r.p.id, name: r.p.name, teamId: r.T.id, team: r.T.abbr, stat: r.st.k, line: r.line, side: r.side });
+  });
+  $$('#pk-view [data-player]').forEach(b => b.onclick = () => openPlayer(b.dataset.team, b.dataset.player));
+}
+
+async function initPicksTab() {
+  const box = $('#pk-games');
+  if (!S.games) { try { S.games = (await getJSON(`${ESPN}/scoreboard`)).events || []; } catch (e) { box.innerHTML = errBox(e); } }
+  const games = S.games || [];
+  box.innerHTML = games.length ? games.map(ev => {
+    const cs = ev.competitions[0].competitors, a = cs.find(c => c.homeAway === 'away'), h = cs.find(c => c.homeAway === 'home');
+    const A = S.teamById[a.team.id], H = S.teamById[h.team.id];
+    const st = ev.competitions[0].status?.type;
+    const when = st?.state === 'pre' ? new Date(ev.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : st?.shortDetail || '';
+    return `<button class="pk-game ${S.pk?.key === `${A?.id}-${H?.id}` ? 'sel' : ''}" data-a="${a.team.id}" data-h="${h.team.id}">
+      <img src="${A?.logo || ''}" alt="">${esc(A?.abbr || a.team.abbreviation)} <span class="muted">@</span> ${esc(H?.abbr || h.team.abbreviation)}<img src="${H?.logo || ''}" alt="">
+      <small>${esc(when)}</small></button>`;
+  }).join('') : '<p class="muted">No games today. Pick any two teams below.</p>';
+  $$('#pk-games .pk-game').forEach(b => b.onclick = () => {
+    $$('#pk-games .pk-game').forEach(x => x.classList.toggle('sel', x === b));
+    buildPicks(S.teamById[b.dataset.a], S.teamById[b.dataset.h]);
+  });
+  if (!$('#pk-a').options.length) {
+    const opts = S.teams.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
+    $('#pk-a').innerHTML = `<option value="">Away team…</option>${opts}`;
+    $('#pk-h').innerHTML = `<option value="">Home team…</option>${opts}`;
+    $('#pk-go').onclick = () => {
+      const a = $('#pk-a').value, h = $('#pk-h').value;
+      if (!a || !h || a === h) { $('#pk-msg').textContent = 'Pick two different teams.'; return; }
+      $('#pk-msg').textContent = '';
+      $$('#pk-games .pk-game').forEach(x => x.classList.remove('sel'));
+      buildPicks(S.teamById[a], S.teamById[h]);
+    };
+  }
+}
+
 // ---------------------------------------------------------------- THEMES (footer picker, saved per browser)
 const THEME_KEY = 'courtside-edge.theme';
 const THEMES = [

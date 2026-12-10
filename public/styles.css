@@ -46,6 +46,49 @@
 :root[data-theme="maple"] .hero-logo, :root[data-theme="maple"] .brand-ball { filter: drop-shadow(0 4px 10px rgba(80,50,10,.25)); }
 :root[data-theme="maple"] .bell-panel, :root[data-theme="maple"] .modal-box { box-shadow: 0 12px 32px rgba(80,50,10,.18); }
 
+/* Game Picks tab */
+.pk-games { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.pk-game { display: flex; align-items: center; gap: 6px; background: var(--card); border: 1px solid var(--line); color: var(--text);
+  border-radius: 10px; padding: 7px 10px; font: inherit; font-weight: 700; cursor: pointer; }
+.pk-game img { width: 22px; height: 22px; }
+.pk-game small { color: var(--muted); font-weight: 500; margin-left: 4px; font-size: 11.5px; }
+.pk-game:hover, .pk-game.sel { border-color: var(--accent); }
+.pk-game.sel { box-shadow: 0 0 0 1px var(--accent) inset; }
+.pk-any { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 18px; }
+.pk-any select { background: var(--bg2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font: inherit; max-width: 46vw; }
+.pk-head { display: flex; align-items: center; gap: 8px; font-size: 17px; margin: 4px 0 10px; flex-wrap: wrap; }
+.pk-head img { width: 30px; height: 30px; }
+.pk-filters { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 12px; }
+.pk-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 12px; align-items: start; margin-bottom: 12px; }
+.pk-card { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--good); border-radius: 0 var(--radius) var(--radius) 0; padding: 10px 12px; cursor: pointer; }
+.pk-card.under { border-left-color: var(--info); }
+.pk-card:hover { border-color: var(--accent); }
+.pk-card.under:hover, .pk-card.under.open { border-left-color: var(--info); }
+.pk-card.over:hover, .pk-card.over.open { border-left-color: var(--good); }
+.pk-top { display: flex; align-items: center; gap: 10px; }
+.pk-top img { width: 52px; height: 38px; object-fit: cover; border-radius: 6px; background: var(--bg2); flex-shrink: 0; }
+.pk-who { flex: 1; min-width: 0; }
+.pk-who .muted { font-size: 12px; }
+.pk-call { text-align: right; font-size: 15px; white-space: nowrap; }
+.pk-call b { font-size: 19px; }
+.pk-side { font-weight: 800; text-transform: uppercase; font-size: 12px; letter-spacing: .5px; color: var(--t-green); }
+.pk-card.under .pk-side { color: var(--t-blue); }
+.pk-tier { font-size: 11px; font-weight: 700; margin-top: 2px; }
+.pk-tier.strong { color: var(--t-green); } .pk-tier.good { color: var(--accent2); } .pk-tier.lean { color: var(--muted); }
+.pk-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+.pk-strip span.hit, .pk-strip span.miss { min-width: 30px; text-align: center; padding: 2px 6px; border-radius: 6px; font-weight: 700; font-size: 12.5px; }
+.pk-strip span.hit { background: rgba(47,191,113,.18); color: var(--t-green); }
+.pk-strip span.miss { background: rgba(239,77,77,.15); color: var(--t-red); }
+.pk-sum { font-size: 12px; color: var(--muted); margin-left: 4px; }
+.pk-more { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; cursor: default; }
+.pk-why ul.why-list { margin: 0 0 8px; padding: 0; list-style: none; }
+.pk-why li { display: flex; gap: 6px; margin: 4px 0; line-height: 1.4; font-size: 13px; }
+.pk-why .why-ic { flex: 0 0 14px; text-align: center; color: var(--accent2); }
+.pk-more table.mini { width: 100%; }
+.pk-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 10px; }
+.pk-actions label { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--muted); }
+.pk-actions input { width: 92px; background: var(--bg2); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 6px 8px; font: inherit; }
+
 /* Theme picker (footer) */
 .theme-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
 .theme-pick > span { font-weight: 600; color: var(--text); margin-right: 4px; }
