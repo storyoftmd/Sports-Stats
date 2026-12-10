@@ -146,6 +146,12 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
 .oc-hint { font-size: 12.5px; margin: 4px 0 0; }
 @media (max-width: 600px) { .oc-leg, .oc-leg-hd { grid-template-columns: 18px minmax(0, 1fr) 70px 58px 30px; } }
 
+/* G / F / C tags (injury report) */
+.pos-tag { display: inline-grid; place-items: center; width: 20px; height: 18px; border-radius: 4px; font-size: 11px; font-weight: 800; margin-right: 7px; vertical-align: 1px; }
+.pos-G { background: rgba(88,166,255,.16); color: #8cc2ff; }
+.pos-F { background: rgba(63,185,80,.16); color: #79dca5; }
+.pos-C { background: rgba(245,165,36,.18); color: var(--accent2); }
+
 /* Ratings "why" boxes */
 .why-able { cursor: pointer; }
 .rt-n.why-able:hover, td.why-able:hover, .mu-proj.why-able:hover { outline: 1px solid var(--accent); outline-offset: -1px; }

@@ -594,7 +594,7 @@ async function loadInjuries(fresh = false) {
   if (!S.injNotes || fresh) $('#inj-notes').innerHTML = loading('Loading injury notes…');
   const notesP = getJSON(`${ESPN}/injuries`).then(d => {
     S.injNotes = (d.injuries || []).flatMap(t => (t.injuries || []).map(i => ({
-      team: t.displayName, player: i.athlete?.displayName, pid: i.athlete?.links?.[0]?.href?.match(/id\/(\d+)/)?.[1],
+      team: t.displayName, player: i.athlete?.displayName, pos: i.athlete?.position?.abbreviation || '', pid: i.athlete?.links?.[0]?.href?.match(/id\/(\d+)/)?.[1],
       status: i.status, date: i.date ? new Date(i.date) : null, short: i.shortComment, long: i.longComment,
       type: [i.details?.side, i.details?.type, i.details?.detail].filter(x => x && x !== 'Not Specified').join(' '),
       ret: i.details?.returnDate,
@@ -682,7 +682,33 @@ async function changeInjDay(date) {
   else { S.injOfficial = []; renderInjuries(); }
 }
 
+// Position lookup for injury rows: the official PDF only has names, so match them against every team's roster.
+const normName = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  .replace(/[.'’]/g, '').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/[^a-z]+/g, ' ').trim();
+function injPosLookup() {
+  if (!S.injPos && S.teams.length) {
+    S.injPos = { byTeam: {}, byName: {} };
+    loadPlayerIndex().then(all => {
+      for (const p of all) {
+        const t = S.teamById[p.teamId]?.name, n = normName(p.name);
+        S.injPos.byTeam[`${t}|${n}`] = p.pos;
+        S.injPos.byName[n] = S.injPos.byName[n] === undefined ? p.pos : (S.injPos.byName[n] === p.pos ? p.pos : null);   // null = ambiguous
+      }
+      S.injPos.ready = true;
+      renderInjuries();
+    });
+  }
+  return S.injPos;
+}
+function posTag(teamName, player, known) {
+  const L = S.injPos;
+  const raw = known || (L?.ready ? (L.byTeam[`${teamName}|${normName(player)}`] ?? L.byName[normName(player)]) : '');
+  const k = pos3(raw);
+  return k ? `<span class="pos-tag pos-${k}" title="${esc(raw)}">${k}</span>` : '';
+}
+
 function renderInjuries() {
+  injPosLookup();
   const team = $('#inj-team').value, q = $('#inj-search').value.trim().toLowerCase();
   const rep = S.injReport;
   $('#inj-showing').innerHTML = rep
@@ -711,7 +737,7 @@ function renderInjuries() {
       return `<div class="game-group"><h4 class="team-head">${tm ? `<img src="${tm.logo}" alt="">` : ''}${esc(teamName)}
           <span class="muted">· ${esc(opp)} · ${esc(t)} · ${esc(d)}</span></h4>
         <div class="table-wrap"><table><thead><tr><th class="l">Player</th><th class="l">Status</th><th class="l">Reason</th></tr></thead>
-        <tbody>${list.map(r => `<tr><td class="l"><b>${esc(r.player) || '—'}</b></td><td class="l">${injBadge(r.status)}</td>
+        <tbody>${list.map(r => `<tr><td class="l">${posTag(teamName, r.player)}<b>${esc(r.player) || '—'}</b></td><td class="l">${injBadge(r.status)}</td>
           <td class="l wrap">${esc(r.reason.trim())}</td></tr>`).join('')}</tbody></table></div></div>`;
     }).join('') || '<p class="empty">Nobody on the official report matches these filters.</p>');
   }
@@ -724,7 +750,7 @@ function renderInjuries() {
       .sort((x, y) => x.team.localeCompare(y.team) || (y.date - x.date));
     notes.innerHTML = list.length ? `<div class="table-wrap"><table><thead><tr><th class="l">Team</th><th class="l">Player</th><th class="l">Status</th>
       <th class="l">Injury</th><th class="l">Est. return</th><th class="l">Updated</th><th class="l">Latest note</th></tr></thead><tbody>
-      ${list.map(r => `<tr><td class="l">${esc(r.team)}</td><td class="l"><b>${esc(r.player)}</b></td><td class="l">${injBadge(r.status)}</td>
+      ${list.map(r => `<tr><td class="l">${esc(r.team)}</td><td class="l">${posTag(r.team, r.player, r.pos)}<b>${esc(r.player)}</b></td><td class="l">${injBadge(r.status)}</td>
         <td class="l">${esc(r.type) || '—'}</td><td class="l">${r.ret ? esc(new Date(r.ret + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) : '—'}</td>
         <td class="l">${r.date ? fmtDate(r.date) : ''}</td><td class="l wrap" title="${esc(r.long || '')}">${esc(r.short || '')}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="empty">No injury notes match these filters.</p>';
