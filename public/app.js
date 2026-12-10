@@ -1067,8 +1067,6 @@ async function openGame(evId) {
 // ---------------------------------------------------------------- RATINGS (computed from ESPN data)
 // Team offensive / defensive rating = points scored / allowed per 100 possessions (season totals).
 // Defense vs position = what a team allows per game to opposing guards, forwards and centers (from its box scores).
-const CORE = 'https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba';
-const seasonYear = () => { const d = new Date(); return d.getMonth() >= 8 ? d.getFullYear() + 1 : d.getFullYear(); };
 const pos3 = p => { p = String(p || '').toUpperCase(); return p.startsWith('C') ? 'C' : p.includes('G') ? 'G' : p.includes('F') ? 'F' : null; };
 const POS_STATS = ['pts', 'reb', 'ast', 'tpm'];
 const ord = n => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
@@ -1082,10 +1080,12 @@ function loadLeague() {
       rows[String(e.team.id)] = { pf: v.pointsFor, pa: v.pointsAgainst, gp: (v.wins || 0) + (v.losses || 0) };
     }
     await pool(Object.keys(rows), 6, async id => {
-      const d = await getJSON(`${CORE}/seasons/${seasonYear()}/types/2/teams/${id}/statistics`);
-      const off = d.splits?.categories?.find(c => c.name === 'offensive')?.stats || [];
-      const get = n => off.find(s => s.name === n)?.value;
-      rows[id].poss = get('possessions') || get('estimatedPossessions');
+      // site.api.espn.com (the "core" stats host blocks Cloudflare). Possessions = FGA + 0.44*FTA - OREB + TO.
+      const d = await getJSON(`${ESPN}/teams/${id}/statistics`);
+      const off = d.results?.stats?.categories?.find(c => c.name === 'offensive')?.stats || [];
+      const get = n => +off.find(s => s.name === n)?.value || 0;
+      const poss = get('fieldGoalsAttempted') + 0.44 * get('freeThrowsAttempted') - get('offensiveRebounds') + get('turnovers');
+      if (poss > 0) rows[id].poss = poss;
     });
     const list = Object.entries(rows).filter(([, r]) => r.poss && r.gp);
     list.forEach(([, r]) => { r.ortg = r.pf / r.poss * 100; r.drtg = r.pa / r.poss * 100; r.pace = r.poss / r.gp; r.paPg = r.pa / r.gp; });
