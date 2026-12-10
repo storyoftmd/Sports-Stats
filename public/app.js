@@ -50,7 +50,7 @@ const officeNote = (key, value) => { try { localStorage.setItem(`courtside-edge.
 function showTab(name) {
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   $$('.panel').forEach(p => p.classList.toggle('active', p.id === `tab-${name}`));
-  if (name === 'injuries' && !S.injLoadedAt) loadInjuries();
+  if (name === 'injuries' && !S.injLoadedAt) S.injLoadP = loadInjuries();
   if (name === 'banned') { renderBanned(); loadPlayerIndex(); }
   if ((name === 'home' || name === 'game') && Date.now() - (S.homeAt || 0) > HOME_REFRESH_MS) loadHome();
   window.scrollTo({ top: 0 });
@@ -648,21 +648,131 @@ async function loadPrevReport(rep) {
   const prev = i > 0 ? reps[i - 1] : null;
   S.injPrev = { rep: prev, rows: null };
   if (!prev) return;
-  try {
-    if (!S.injParsed[prev.url]) {
-      const pdf = await fetch(proxy(prev.url));
-      if (!pdf.ok) throw new Error(`PDF ${pdf.status}`);
-      S.injParsed[prev.url] = await parseInjuryPdf(await pdf.arrayBuffer());
-    }
-  } catch { return; }   // no comparison if the older report can't be read
+  try { await getParsedReport(prev); } catch { return; }   // no comparison if the older report can't be read
   if (S.injReport !== rep) return;
   S.injPrev = { rep: prev, rows: S.injParsed[prev.url] };
   renderInjuries();
+}
+function getParsedReport(rep) {
+  S.injParsing ||= {};
+  if (S.injParsed[rep.url]) return Promise.resolve(S.injParsed[rep.url]);
+  return S.injParsing[rep.url] ||= (async () => {
+    const pdf = await fetch(proxy(rep.url));
+    if (!pdf.ok) throw new Error(`PDF download failed (${pdf.status})`);
+    return S.injParsed[rep.url] = await parseInjuryPdf(await pdf.arrayBuffer());
+  })().finally(() => { delete S.injParsing[rep.url]; });
+}
+
+// ---------------------------------------------------------------- NOTIFICATION BELL (injury report changes)
+// Checks the official report every 5 minutes, compares each new report with the one before it and
+// lists status changes, new players and removals. Read/unread state is kept in this browser only.
+const BELL_KEY = 'courtside-edge.bell.v1';
+const BELL_CHECK_MS = 5 * 60 * 1000;
+const Bell = {
+  load() { try { return JSON.parse(localStorage.getItem(BELL_KEY)) || {}; } catch { return {}; } },
+  save(st) { try { localStorage.setItem(BELL_KEY, JSON.stringify(st)); } catch { } },
+};
+async function checkInjuryChanges() {
+  let L;
+  try { L = await fetchReportList('', false); } catch { return; }
+  const reps = L.reports || [];
+  let st = Bell.load();
+  if (st.date !== L.date) st = { date: L.date, label: L.label, items: [], seen: [], done: [] };
+  // Compare each report with the one before it, the last hour at most on first load.
+  for (let i = Math.max(1, reps.length - 4); i < reps.length; i++) {
+    const cur = reps[i], prev = reps[i - 1];
+    if (st.done.includes(cur.url)) continue;
+    let a, b;
+    try { [a, b] = await Promise.all([getParsedReport(prev), getParsedReport(cur)]); } catch { continue; }
+    const d = diffReports(a, b);
+    const base = { at: cur.label, url: cur.url };
+    for (const [k, ch] of d.byKey) {
+      const r = d.curMap.get(k);
+      st.items.push({ ...base, id: `${cur.url}|${k}`, key: k, kind: ch.kind, from: ch.from || '', to: r.status, player: r.player, team: r.team });
+    }
+    for (const r of d.removed) st.items.push({ ...base, id: `${cur.url}|${injKey(r)}|gone`, key: injKey(r), kind: 'removed', from: r.status, to: '', player: r.player, team: r.team });
+    st.done.push(cur.url);
+  }
+  st.items = st.items.slice(-150);
+  Bell.save(st);
+  renderBell();
+}
+function bellUnread(st = Bell.load()) { return (st.items || []).filter(i => !st.seen.includes(i.id)); }
+function renderBell() {
+  const st = Bell.load(), items = st.items || [], unread = bellUnread(st);
+  const n = unread.length;
+  $('#bell-n').textContent = n > 99 ? '99+' : n;
+  $('#bell-n').hidden = !n;
+  $('#bell').classList.toggle('ring', n > 0);
+  $('#bell').title = n ? `${n} new injury report change${n === 1 ? '' : 's'}` : 'Injury report changes';
+  document.title = (n ? `(${n}) ` : '') + document.title.replace(/^\(\d+\+?\) /, '');
+  const panel = $('#bell-panel');
+  if (panel.hidden) return;
+  injPosLookup();
+  const slipNames = new Set(Slip.all().map(l => normName(l.name)));
+  const abbr = name => S.teams.find(t => t.name === name)?.abbr || name;
+  const line = i => i.kind === 'new' ? `<span class="chg chg-new">New</span> ${injBadge(i.to)}`
+    : i.kind === 'removed' ? `<span class="chg chg-gone">Off the report</span> <span class="muted">was ${esc(i.from)}</span>`
+    : changeBadge({ kind: 'changed', from: i.from, to: i.to });
+  const list = [...items].reverse().slice(0, 40);
+  panel.innerHTML = `<div class="bell-hd"><b>Injury report changes</b><span class="muted">${esc(st.label || '')}</span>
+      ${n ? `<button class="btn ghost sm" id="bell-read">Mark all read</button>` : ''}</div>
+    ${list.length ? `<div class="bell-list">${list.map(i => `
+      <button class="bell-item ${st.seen.includes(i.id) ? '' : 'unread'}" data-id="${esc(i.id)}">
+        <div class="bell-top">${posTag(i.team, i.player)}<b>${esc(i.player)}</b> <span class="muted">${esc(abbr(i.team))}</span>
+          ${slipNames.has(normName(i.player)) ? '<span class="chg chg-slip">On your slip</span>' : ''}<span class="bell-at">${esc(i.at)}</span></div>
+        <div class="bell-line">${line(i)}</div></button>`).join('')}</div>`
+      : `<p class="muted bell-empty">No changes yet today. The bell checks each new report (every 15 minutes from the NBA) and lights up when a player's status changes.</p>`}
+    <button class="btn ghost sm bell-all" id="bell-open">Open the injury report →</button>`;
+  $('#bell-read')?.addEventListener('click', e => { e.stopPropagation(); st.seen = items.map(i => i.id); Bell.save(st); renderBell(); });
+  $('#bell-open').onclick = () => { closeBell(); showTab('injuries'); };
+  panel.querySelectorAll('.bell-item').forEach(b => b.onclick = () => {
+    const it = items.find(i => i.id === b.dataset.id);
+    if (!st.seen.includes(it.id)) { st.seen.push(it.id); Bell.save(st); }
+    closeBell(); renderBell();
+    goToInjuryChange(it, st.date);
+  });
+}
+function closeBell() { $('#bell-panel').hidden = true; $('#bell').setAttribute('aria-expanded', 'false'); }
+async function goToInjuryChange(it, date) {
+  showTab('injuries');
+  await S.injLoadP;
+  if (S.injDate !== date) await changeInjDay(date);
+  const reps = S.injList?.reports || [];
+  const rep = reps.find(r => r.url === it.url);
+  if (rep) { S.injFollowLatest = rep === reps[reps.length - 1]; S.injChangesOnly = true; await selectReport(rep); }
+  // Wait for the comparison to render, then scroll to the player's row and flash it.
+  for (let i = 0; i < 120; i++) {
+    if (S.injPrev?.rep && !S.injPrev.rows) { await new Promise(r => setTimeout(r, 250)); continue; }   // comparison still loading: the table will redraw
+    await new Promise(r => setTimeout(r, 60));
+    const row = it.kind !== 'removed' && [...$$('#inj-official tr[data-ik]')].find(r => r.dataset.ik === it.key);
+    if (row) { row.scrollIntoView({ block: 'center' }); row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 2500); return; }
+    if (it.kind === 'removed' && $('.chg-removed')) { $('.chg-box').scrollIntoView({ block: 'center' }); return; }
+    await new Promise(r => setTimeout(r, 250));
+  }
+}
+function initBell() {
+  $('#bell').onclick = e => {
+    e.stopPropagation();
+    const p = $('#bell-panel'); p.hidden = !p.hidden;
+    $('#bell').setAttribute('aria-expanded', String(!p.hidden));
+    renderBell();
+  };
+  document.addEventListener('click', e => { if (!$('#bell-panel').hidden && !e.target.closest('#bell-panel')) closeBell(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeBell(); });
+  renderBell();
+  setTimeout(checkInjuryChanges, 3000);
+  setInterval(() => { if (!document.hidden) checkInjuryChanges(); }, BELL_CHECK_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkInjuryChanges(); });
 }
 // Returns { byKey: Map(key -> {kind:'new'|'changed', from}), removed: [rows], pending: Set(team) first filed in this report, counts }
 function injDiff() {
   const P = S.injPrev, cur = S.injOfficial;
   if (!P?.rows || !Array.isArray(cur)) return null;
+  return diffReports(P.rows, cur);
+}
+function diffReports(prevRows, cur) {
+  const P = { rows: prevRows };
   const real = rows => rows.filter(r => r.status !== 'Not yet submitted' && r.player);
   const wasPending = new Set(P.rows.filter(r => r.status === 'Not yet submitted').map(r => r.team));
   const prevMap = new Map(real(P.rows).map(r => [injKey(r), r]));
@@ -676,7 +786,7 @@ function injDiff() {
   const curPending = new Set(cur.filter(r => r.status === 'Not yet submitted').map(r => r.team));
   const removed = [...prevMap.entries()].filter(([k, r]) => !curMap.has(k) && !curPending.has(r.team)).map(([, r]) => r);
   const n = kind => [...byKey.values()].filter(v => v.kind === kind).length;
-  return { byKey, removed, firstFiled, counts: { changed: n('changed'), new: n('new'), removed: removed.length, filed: firstFiled.size } };
+  return { byKey, curMap, removed, firstFiled, counts: { changed: n('changed'), new: n('new'), removed: removed.length, filed: firstFiled.size } };
 }
 const STATUS_RANK = { Available: 0, Probable: 1, Questionable: 2, Doubtful: 3, Out: 4 };
 function changeBadge(ch) {
@@ -743,6 +853,7 @@ function injPosLookup() {
       }
       S.injPos.ready = true;
       renderInjuries();
+      renderBell();
     });
   }
   return S.injPos;
@@ -803,7 +914,7 @@ function renderInjuries() {
       return `<div class="game-group"><h4 class="team-head">${tm ? `<img src="${tm.logo}" alt="">` : ''}${esc(teamName)}
           <span class="muted">· ${esc(opp)} · ${esc(t)} · ${esc(d)}</span>${diff?.firstFiled.has(teamName) ? '<span class="chg chg-new">First report filed</span>' : ''}</h4>
         <div class="table-wrap"><table><thead><tr><th class="l">Player</th><th class="l">Status</th><th class="l">Reason</th></tr></thead>
-        <tbody>${list.map(r => { const ch = diff?.byKey.get(injKey(r)); return `<tr class="${ch ? 'chg-row' : ''}"><td class="l">${posTag(teamName, r.player)}<b>${esc(r.player) || '—'}</b>${ch ? `<div class="chg-line">${changeBadge(ch)}</div>` : ''}</td><td class="l">${injBadge(r.status)}</td>
+        <tbody>${list.map(r => { const ch = diff?.byKey.get(injKey(r)); return `<tr class="${ch ? 'chg-row' : ''}" data-ik="${esc(injKey(r))}"><td class="l">${posTag(teamName, r.player)}<b>${esc(r.player) || '—'}</b>${ch ? `<div class="chg-line">${changeBadge(ch)}</div>` : ''}</td><td class="l">${injBadge(r.status)}</td>
           <td class="l wrap">${esc(r.reason.trim())}</td></tr>`; }).join('')}</tbody></table></div></div>`;
     }).join('') || `<p class="empty">${only ? 'No changes match these filters.' : 'Nobody on the official report matches these filters.'}</p>`);
     $('#inj-chg-only')?.addEventListener('click', () => { S.injChangesOnly = !S.injChangesOnly; renderInjuries(); });
@@ -1842,6 +1953,7 @@ function showSharedBanned() {
   initBannedTab();
   initSlip();
   initOdds();
+  initBell();
   $('#ban-share').onclick = shareBanned;
   const fromHash = () => { const h = location.hash.slice(1); if (h && document.getElementById(`tab-${h}`)) showTab(h); };
   if (showSharedBanned()) showTab('banned');   // a friend's shared banned-list link
