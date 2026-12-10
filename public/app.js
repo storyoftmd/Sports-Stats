@@ -914,6 +914,7 @@ function renderPicks() {
 
 async function initPicksTab() {
   const box = $('#pk-games');
+  if (!box) return;   // tab not on this version of the site (kept on the beta/game-picks branch)
   if (!S.games) { try { S.games = (await getJSON(`${ESPN}/scoreboard`)).events || []; } catch (e) { box.innerHTML = errBox(e); } }
   const games = S.games || [];
   box.innerHTML = games.length ? games.map(ev => {
