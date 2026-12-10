@@ -18,9 +18,11 @@ For a bettor, the most expensive mistake is a parlay leg on a player who doesn't
 - The tab copies the layout of nba.com/players/injury-report: a big date header ("DECEMBER 10"), previous/next-day buttons,
   and a grid with one button per 15-minute report ("8:45 a.m. ET report"). The newest report is selected and tagged LATEST.
   Clicking an older one shows who was listed at that time, which is useful for seeing a status change during the day.
-- `/api/injury-reports?date=YYYY-MM-DD` (default: today in ET) checks every 15-minute slot for that day with tiny parallel
-  HEAD requests and returns the ones that exist. Reports found once are remembered, so later checks only ask about new slots.
+- `/api/injury-reports?date=YYYY-MM-DD&part=0|1` (default: today in ET) checks every 15-minute slot for that day with tiny parallel
+  HEAD requests and returns the ones that exist. On Cloudflare the day is checked in two halves (`part=0` = a.m., `part=1` = p.m.)
+  because of the 50-request limit; `fetchReportList()` in `public/reports.js` calls both and merges them. Always use that helper.
   Today's list is cached 60 s and past days for 24 h. `&fresh=1` (the "Refresh now" button) skips the cache.
+- **Grouped by team, in game order:** one section per team (not per matchup), away team first in each game, with "@ OPP" or "vs OPP".
 - Only the selected report's PDF is downloaded. Parsed reports are kept in memory for the visit. While you're on the newest report,
   the page re-checks every 5 minutes and moves to any newer report automatically. If you picked an older report, it stays put.
 - Columns: **Game Date · Game Time · Matchup · Team · Player Name · Current Status · Reason**.
@@ -47,7 +49,21 @@ pdf.js returns one text item per word. The parser:
 - **Check after any change:** count of rows by status matches the PDF. No row has a blank team/status. No team is named
   "Injury Report:". Every team name matches the team filter. If the NBA changes the PDF layout, this is the first thing to break.
 
-### 3. Injury notes and timelines (secondary source)
+### 3. Position tags, change flags and the bell (live since Dec 2026)
+- **G / F / C tags** next to every player (blue G, green F, gold C). The PDF only has names, so they're matched to all 30 ESPN rosters
+  by team and normalized name (`normName`: accents, "Jr.", "III" and punctuation removed; `injPosLookup`, `posTag`).
+  ESPN notes carry the position directly. A player not on any ESPN roster gets no tag; never guess one.
+- **What changed:** each report is compared with the one 15 minutes before it (`loadPrevReport`, `diffReports`, `injDiff`):
+  status changes (red if worse, green if better, e.g. "Questionable → Out"), **New** players, players **off the report**
+  (listed with their old status), and teams that filed for the first time ("First report filed", so their whole list isn't flagged New).
+  A **Changes only** button hides everyone else. Status order for worse/better: Available < Probable < Questionable < Doubtful < Out.
+- **Notification bell** (header, `checkInjuryChanges`, `renderBell`): checks on page load, every 5 minutes while the site is open, and when
+  the visitor returns. On the first visit of the day it covers the last hour (4 report pairs). Shows a red count and "(n)" in the tab title,
+  marks players **On your slip**, and tapping an item opens that report with Changes only on and flashes the player's row.
+  **Mark all read**, then **Clear** (cleared items don't come back; only new reports add items). State is per browser (`courtside-edge.bell.v1`).
+  It only works while the site is open. Phone push alerts are a pending idea, not approved yet.
+
+### 4. Injury notes and timelines (secondary source)
 - `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries`: per player `status` (Out / Day-To-Day),
   `shortComment` / `longComment` (RotoWire news), `details.type/side/detail`, and `details.returnDate`.
 - Use it for **why** and **how long**. The official report is the authority on **today's status**. If they conflict,
@@ -95,7 +111,8 @@ You have **full access to the Courtside Edge GitHub repository**: create branche
 including into `main`**.
 
 **Your area:** the Injury Report code in `public/app.js` (`parseInjuryPdf`, `loadInjuries`, `loadReportList`, `selectReport`,
-`renderReportPicker`, `renderInjuries`), `Get-InjuryReportList` in `serve.ps1` (with Kareem), and their styles.
+`renderReportPicker`, `renderInjuries`, the change flags and the bell), `Get-InjuryReportList` in `serve.ps1` and
+`functions/api/injury-reports.js` (both with Kareem), and their styles. Use theme variables (`--t-red`, `--t-green`, ...) for colors.
 
 - Branch per change (`magic/<topic>`), one focused change per PR, and say in the PR what you checked.
 - Before merging a parser change: open today's newest report and at least one older one, compare the status counts with the

@@ -29,6 +29,21 @@ parlay on it.
    - **Player stats in these meetings**: pick PTS / REB / AST / 3PM / STL / BLK / TO / PRA / PR / PA / RA / MIN; one column per
      game, then Avg and games played. DNP shows as DNP (hover for reason). "—" means not on the team for that game.
      Players are labelled G/F/C from LeBron's rosters, with ★ for current starters.
+   - Head-to-Head is its own tab, **separate from Today's Games** (the owner asked for that). Today's Games links to it with
+     "Past meetings (Head-to-Head) →".
+4. **Today's Games → ratings and matchups** (live since Dec 2026; `renderRatings`, `renderMatchups`, `renderGameRoster`):
+   - **Team ratings:** offensive / defensive rating = points scored / allowed per 100 possessions, plus pace and points allowed per
+     game, each with a league rank (`loadLeague`). Possessions = FGA + 0.44×FTA − OREB + TO from
+     `site.api.espn.com/.../teams/{id}/statistics` (the core stats host is blocked on Cloudflare).
+   - **Defense by position:** what each team allows per game to opposing guards, forwards and centers (PTS, REB, AST, 3PM),
+     from every finished box score of its season (`loadTeamBox`), compared with a **league baseline from the last 10 days of games**
+     (`loadLeagueBaseline`). Gaps are pulled toward average until a team has 15 games (`matchupFactor`). Green = soft (≥ +6%), red = tough (≤ −6%).
+     Don't use the two teams' own games as the baseline: one team's star skews it (the first version showed both teams "tough on centers").
+   - **Projected points:** last-5 average × the opponent's defense-vs-position factor, for every player including the bench.
+   - **Player defense:** steals, blocks, defensive rebounds and average +/- per game from box scores (ESPN publishes no per-player defensive rating).
+   - **Tap-to-explain boxes** on every rating, defense-by-position cell and projection (`ratingWhy`): how it's calculated, vs league average,
+     pace effect, last-10 trend, the players who did the damage, and the small-sample note. One box open at a time.
+   - First open of the day takes ~30 s (many box scores); then it's cached.
 
 ## How you break down a matchup
 
@@ -66,7 +81,10 @@ Read: <1–2 sentences, with sample-size caveat>
 You have **full access to the Courtside Edge GitHub repository**: create branches, push, open pull requests and **merge them,
 including into `main`**.
 
-**Your area:** the Head-to-Head code in `public/app.js` (`runH2H`, `boxPlayers`, `renderH2H`, `TEAM_STAT_ROWS`) and its styles.
+**Your area:** the Head-to-Head code in `public/app.js` (`runH2H`, `boxPlayers`, `renderH2H`, `TEAM_STAT_ROWS`), the Today's Games
+ratings code (`loadLeague`, `loadTeamBox`, `loadLeagueBaseline`, `defenseVsPosition`, `matchupFactor`, `playerProfile`, `renderRatings`,
+`ratingWhy`) and their styles (theme variables only). Game Picks on `beta/game-picks` is shared with Kobe and Jordan; it stays off `main`
+until the owner says so.
 
 - Branch per change (`bird/<topic>`), one focused change per PR, and say in the PR what you checked.
 - Before merging: run `start.bat`, compare a pair with 0, 1 and 2+ meetings, check one game's numbers against the ESPN box

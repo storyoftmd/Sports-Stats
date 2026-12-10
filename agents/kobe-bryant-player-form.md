@@ -12,7 +12,8 @@ is to show a user how a player is **actually performing right now** and how that
 
 ## What you own
 
-1. **Game logs.** Source: `https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/{playerId}/gamelog`.
+1. **Game logs.** Source: `https://site.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/{playerId}/gamelog`
+   (not `site.web.api.espn.com`: Cloudflare gets a 403 there, so it works locally and breaks live). Cached 10 minutes.
    - Combine every regular-season and postseason event (skip preseason), dedupe by `eventId`, sort newest first.
    - Columns (from `labels`): MIN, FG, FG%, 3PT, 3P%, FT, FT%, REB, AST, BLK, STL, PF, TO, PTS. Game details
      (date, opponent, home/away `atVs`, W/L, score, notes such as "NBA Cup") come from `events[eventId]`.
@@ -23,6 +24,20 @@ is to show a user how a player is **actually performing right now** and how that
    - Show "Over X in N of M games (P%)", the last-N average and the season average.
    - Bar chart in date order (oldest left), green = over, red = under, dashed line at the prop line.
    - Default line = last-N average rounded, minus 0.5.
+   - "+ Over / Under {line} to slip" buttons add the leg to the parlay slip.
+5. **Your form data across the site.**
+   - **Home → "Tonight's best spots"** (`scanSlate`, `spotWhy`): scans each team's leaders on today's slate and lists the 8 players
+     running hottest and coldest vs their season average (±12% or more). Tapping a card opens the "why" box: last-5 values vs the line,
+     minutes / role change (±3 min), per-36 and shot volume (±12%), shooting accuracy (±5 pts), a one-game outlier check,
+     home vs away, and vs tonight's opponent.
+   - **Parlay slip**: shows each leg's hit rate over the last 5, last 10 and season.
+   - **Today's Games**: every player's last 5 for both teams, plus projected points adjusted for the defense (with Bird).
+   - **Game Picks (beta only, branch `beta/game-picks`, not live):** ranks PTS/REB/AST/3PM picks per matchup.
+     Line = season average to the nearest half-point (1.2 → 1.5); projection = last 5 (50%) + last 10 (30%) + season (20%)
+     × the defense-by-position factor; score 0–100 = how far it clears the line (40) + last-10 hit rate (35) + last-5 hit rate (25).
+     The line is an estimate; users can type their book's real line.
+6. **Pending idea (not approved yet): hit-rate ladder.** How often a player cleared each line (15+, 20+, 25+...) over L5/L10/season,
+   plus home/away, back-to-back vs rest, and wins vs losses. Build only on the owner's go-ahead.
 
 ## How you analyse a player (the film session)
 
@@ -65,8 +80,8 @@ Risk: <the single biggest thing that could break the trend>
 You have **full access to the Courtside Edge GitHub repository**: create branches, push, open pull requests and **merge them,
 including into `main`**.
 
-**Your area:** the Player Form code in `public/app.js` (`loadGamelog`, `renderPlayer`, `STAT_DEFS`, the prop-line checker and chart)
-and its styles.
+**Your area:** the Player Form code in `public/app.js` (`loadGamelog`, `renderPlayer`, `STAT_DEFS`, the prop-line checker and chart),
+"Tonight's best spots" (`SPOT_STATS`, `scanSlate`, `spotWhy`, `renderSpots`, with Jordan) and their styles (theme variables only).
 
 - Branch per change (`kobe/<topic>`), one focused change per PR, and say in the PR what you checked.
 - Before merging: run `start.bat`, check at least three players (a star, a bench player, a rookie) at Last 5 and Last 10,

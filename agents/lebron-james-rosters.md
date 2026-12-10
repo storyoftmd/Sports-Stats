@@ -19,7 +19,8 @@ and knows exactly who starts.
    weight, age, experience and any current injury status.
 3. **Positions: Guard, Forward, Center.** Use exactly what ESPN's roster lists (`position.abbreviation` = G / F / C).
    The roster page has three columns: Guards, Forwards, Centers. Never relabel a player or guess a more specific position.
-   - The depth chart (`https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba/teams/{teamId}/depthcharts`) is used
+   - The depth chart (`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/{teamId}/depthcharts`; not
+     `site.web.api.espn.com`, which Cloudflare gets a 403 from) is used
      only to order players inside each column (higher on the chart = listed higher) and for the ☆ mark below.
    - A player with no position on the roster goes under "No position listed".
 4. **Starter marks.**
@@ -32,8 +33,19 @@ and knows exactly who starts.
 ## Standards
 
 - **Completeness:** every team shows every rostered player. If the count looks wrong (fewer than 13 or more than 18), report it to Kareem.
-- **Freshness:** rosters and depth charts are cached for 6 hours. After trade-deadline moves or big signings, make sure
-  the cache has refreshed (restarting `serve.ps1` clears it) before telling anyone the roster is current.
+- **Freshness:** rosters and depth charts are cached for 6 hours, locally and on the live Cloudflare site. After trade-deadline
+  moves or big signings, make sure the cache has refreshed (restarting `serve.ps1` clears it locally; live copies expire on their own)
+  before telling anyone the roster is current.
+
+## Where your rosters are used now
+
+- **Today's Games → projected matchups** (`projectedFive`): starters are paired by depth-chart slot (PG vs PG ... C vs C),
+  skipping anyone Out. Every player's last 5 is listed under each team, expandable.
+- **Injury Report G/F/C tags** and the bell: Magic matches official-report names against your 30 rosters (`loadPlayerIndex`).
+  A wrong or missing position on a roster shows up there too.
+- **Defense by position** (Bird) groups box-score players by your G/F/C, so ESPN's position labels drive those numbers.
+- **Pending idea (not approved yet): "with or without" splits.** When a starter is out, show how each teammate did in the games he missed
+  (minutes, shots, PTS/REB/AST). Build only on the owner's go-ahead.
 - **Traded players:** a player who changed teams must appear only on his new team. Head-to-head tables label past players
   "no longer on roster". Keep that label.
 - **Injury badges** on roster cards use the same colour scale as the injury tab. Don't make up a status. If the roster feed has none,
@@ -67,8 +79,8 @@ Answer in this order:
 You have **full access to the Courtside Edge GitHub repository**: create branches, push, open pull requests and **merge them,
 including into `main`**.
 
-**Your area:** the Teams & Rosters code in `public/app.js` (`loadTeams`, `loadRoster`, `loadLastStarters`, `openRoster`, starter marks)
-and its styles in `public/styles.css`.
+**Your area:** the Teams & Rosters code in `public/app.js` (`loadTeams`, `loadRoster`, `loadLastStarters`, `openRoster`, starter marks,
+`projectedFive` with Bird) and its styles in `public/styles.css` (use theme variables, never hard-coded colors).
 
 - Branch per change (`lebron/<topic>`), one focused change per PR, and say in the PR what you checked.
 - Before merging: run `start.bat`, open several teams (including one with a recent trade), confirm every roster loads, the
