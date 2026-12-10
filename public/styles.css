@@ -146,6 +146,21 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
 .oc-hint { font-size: 12.5px; margin: 4px 0 0; }
 @media (max-width: 600px) { .oc-leg, .oc-leg-hd { grid-template-columns: 18px minmax(0, 1fr) 70px 58px 30px; } }
 
+/* Injury report: what changed since the previous report */
+.chg { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; margin-left: 6px; white-space: nowrap; vertical-align: 1px; }
+.chg-new { background: rgba(88,166,255,.18); color: #8cc2ff; }
+.chg-worse { background: rgba(248,81,73,.18); color: #ff9b9b; }
+.chg-better { background: rgba(63,185,80,.18); color: #79dca5; }
+.chg-gone { background: rgba(139,152,169,.18); color: var(--muted); }
+.chg-box { background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 0 var(--radius) var(--radius) 0; padding: 10px 12px; margin: 0 0 14px; }
+.chg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chg-head .chg { margin-left: 0; }
+.chg-head .chip { margin-left: auto; }
+.chg-removed { font-size: 13px; margin-top: 8px; line-height: 1.7; }
+tr.chg-row td { background: rgba(245,165,36,.06); }
+.chg-line { margin: 4px 0 0 27px; }
+.chg-line .chg { margin-left: 0; }
+
 /* G / F / C tags (injury report) */
 .pos-tag { display: inline-grid; place-items: center; width: 20px; height: 18px; border-radius: 4px; font-size: 11px; font-weight: 800; margin-right: 7px; vertical-align: 1px; }
 .pos-G { background: rgba(88,166,255,.16); color: #8cc2ff; }

@@ -634,9 +634,56 @@ async function selectReport(rep) {
   }
   if (S.injReport !== rep) return;   // the user clicked another report while this one loaded
   S.injOfficial = S.injParsed[rep.url];
+  loadPrevReport(rep);
   const cnt = s => S.injOfficial.filter(r => r.status === s).length;
   officeNote('magic', { report: rep.label, day: S.injList?.label, out: cnt('Out'), questionable: cnt('Questionable'), doubtful: cnt('Doubtful') });
   renderInjuries();
+}
+
+// ---- What changed since the previous report (same day)
+const injKey = r => `${r.team}|${normName(r.player)}`;
+async function loadPrevReport(rep) {
+  const reps = S.injList?.reports || [];
+  const i = reps.findIndex(r => r.url === rep.url);
+  const prev = i > 0 ? reps[i - 1] : null;
+  S.injPrev = { rep: prev, rows: null };
+  if (!prev) return;
+  try {
+    if (!S.injParsed[prev.url]) {
+      const pdf = await fetch(proxy(prev.url));
+      if (!pdf.ok) throw new Error(`PDF ${pdf.status}`);
+      S.injParsed[prev.url] = await parseInjuryPdf(await pdf.arrayBuffer());
+    }
+  } catch { return; }   // no comparison if the older report can't be read
+  if (S.injReport !== rep) return;
+  S.injPrev = { rep: prev, rows: S.injParsed[prev.url] };
+  renderInjuries();
+}
+// Returns { byKey: Map(key -> {kind:'new'|'changed', from}), removed: [rows], pending: Set(team) first filed in this report, counts }
+function injDiff() {
+  const P = S.injPrev, cur = S.injOfficial;
+  if (!P?.rows || !Array.isArray(cur)) return null;
+  const real = rows => rows.filter(r => r.status !== 'Not yet submitted' && r.player);
+  const wasPending = new Set(P.rows.filter(r => r.status === 'Not yet submitted').map(r => r.team));
+  const prevMap = new Map(real(P.rows).map(r => [injKey(r), r]));
+  const curMap = new Map(real(cur).map(r => [injKey(r), r]));
+  const byKey = new Map(), firstFiled = new Set();
+  for (const [k, r] of curMap) {
+    const p = prevMap.get(k);
+    if (!p) { if (wasPending.has(r.team)) firstFiled.add(r.team); else byKey.set(k, { kind: 'new' }); }
+    else if (p.status !== r.status) byKey.set(k, { kind: 'changed', from: p.status, to: r.status });
+  }
+  const curPending = new Set(cur.filter(r => r.status === 'Not yet submitted').map(r => r.team));
+  const removed = [...prevMap.entries()].filter(([k, r]) => !curMap.has(k) && !curPending.has(r.team)).map(([, r]) => r);
+  const n = kind => [...byKey.values()].filter(v => v.kind === kind).length;
+  return { byKey, removed, firstFiled, counts: { changed: n('changed'), new: n('new'), removed: removed.length, filed: firstFiled.size } };
+}
+const STATUS_RANK = { Available: 0, Probable: 1, Questionable: 2, Doubtful: 3, Out: 4 };
+function changeBadge(ch) {
+  if (!ch) return '';
+  if (ch.kind === 'new') return `<span class="chg chg-new">New</span>`;
+  const worse = (STATUS_RANK[ch.to] ?? 2) > (STATUS_RANK[ch.from] ?? 2);
+  return `<span class="chg ${worse ? 'chg-worse' : 'chg-better'}" title="Was ${esc(ch.from)} in the previous report">${esc(ch.from)} → ${esc(ch.to)}</span>`;
 }
 
 function renderReportPicker() {
@@ -721,25 +768,45 @@ function renderInjuries() {
   if (S.injOfficial instanceof Error) off.innerHTML = errBox(S.injOfficial) + (rep ? `<p><a href="${esc(rep.url)}" target="_blank" rel="noopener">Open the PDF directly ↗</a></p>` : '');
   else if (S.injOfficial && !rep) off.innerHTML = '<p class="empty">No report to show for this day.</p>';
   else if (S.injOfficial) {
+    const diff = injDiff();
+    const only = diff && S.injChangesOnly;
     const rows = S.injOfficial.filter(r => (!team || r.team === team) && (!q || r.player.toLowerCase().includes(q))
-      && (r.status === 'Not yet submitted' ? !q : S.injStatus.has(r.status)));
+      && (r.status === 'Not yet submitted' ? !q && !only : S.injStatus.has(r.status))
+      && (!only || diff.byKey.has(injKey(r)) || diff.firstFiled.has(r.team)));
+    const prevLbl = S.injPrev?.rep ? `${esc(S.injPrev.rep.label)} ET` : '';
+    let diffBox = '';
+    if (S.injPrev?.rep && !diff) diffBox = `<div class="chg-box muted">Comparing with the ${prevLbl} report…</div>`;
+    else if (diff) {
+      const c = diff.counts, total = c.changed + c.new + c.removed + c.filed;
+      const removed = diff.removed.filter(r => !team || r.team === team);
+      diffBox = `<div class="chg-box">
+        <div class="chg-head"><b>Since the ${prevLbl} report:</b>
+          ${total ? `<span class="chg chg-worse">${c.changed} status change${c.changed === 1 ? '' : 's'}</span>
+          <span class="chg chg-new">${c.new} new</span>
+          ${c.removed ? `<span class="chg chg-gone">${c.removed} off the report</span>` : ''}
+          ${c.filed ? `<span class="muted">· ${c.filed} team${c.filed === 1 ? '' : 's'} filed for the first time</span>` : ''}` : '<span class="muted">no changes</span>'}
+          ${total ? `<button class="chip ${S.injChangesOnly ? 'on' : ''}" id="inj-chg-only">Changes only</button>` : ''}</div>
+        ${removed.length ? `<div class="chg-removed">Off the report: ${removed.map(r => `<span><b>${esc(r.player)}</b> <span class="muted">(${esc(r.team)}, was ${esc(r.status)})</span></span>`).join(' · ')}</div>` : ''}
+      </div>`;
+    } else if (rep && (S.injList?.reports || [])[0]?.url === rep.url) diffBox = `<div class="chg-box muted">This is the first report of the day, so there's nothing to compare yet.</div>`;
     // One section per team, in the report's game order (the away team comes first in each game).
     const groups = new Map();
     rows.forEach(r => { const k = `${r.date}|${r.time}|${r.matchup}|${r.team}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
     const counts = INJ_STATUSES.map(s => `${s}: ${S.injOfficial.filter(r => r.status === s && (!team || r.team === team)).length}`).join(' · ');
     const NBA_ABBR = { NY: 'NYK', GS: 'GSW', NO: 'NOP', SA: 'SAS', UTAH: 'UTA', WSH: 'WAS' };   // ESPN → NBA report abbreviations
-    off.innerHTML = `<p class="muted">${counts}</p>` + ([...groups.entries()].map(([k, list]) => {
+    off.innerHTML = `<p class="muted">${counts}</p>` + diffBox + ([...groups.entries()].map(([k, list]) => {
       const [d, t, m, teamName] = k.split('|');
       const tm = S.teams.find(x => x.name === teamName);
       const [away, home] = m.split('@');
       const mine = tm ? (NBA_ABBR[tm.abbr] || tm.abbr) : '';
       const opp = mine === away ? `@ ${home}` : mine === home ? `vs ${away}` : m.replace('@', ' @ ');
       return `<div class="game-group"><h4 class="team-head">${tm ? `<img src="${tm.logo}" alt="">` : ''}${esc(teamName)}
-          <span class="muted">· ${esc(opp)} · ${esc(t)} · ${esc(d)}</span></h4>
+          <span class="muted">· ${esc(opp)} · ${esc(t)} · ${esc(d)}</span>${diff?.firstFiled.has(teamName) ? '<span class="chg chg-new">First report filed</span>' : ''}</h4>
         <div class="table-wrap"><table><thead><tr><th class="l">Player</th><th class="l">Status</th><th class="l">Reason</th></tr></thead>
-        <tbody>${list.map(r => `<tr><td class="l">${posTag(teamName, r.player)}<b>${esc(r.player) || '—'}</b></td><td class="l">${injBadge(r.status)}</td>
-          <td class="l wrap">${esc(r.reason.trim())}</td></tr>`).join('')}</tbody></table></div></div>`;
-    }).join('') || '<p class="empty">Nobody on the official report matches these filters.</p>');
+        <tbody>${list.map(r => { const ch = diff?.byKey.get(injKey(r)); return `<tr class="${ch ? 'chg-row' : ''}"><td class="l">${posTag(teamName, r.player)}<b>${esc(r.player) || '—'}</b>${ch ? `<div class="chg-line">${changeBadge(ch)}</div>` : ''}</td><td class="l">${injBadge(r.status)}</td>
+          <td class="l wrap">${esc(r.reason.trim())}</td></tr>`; }).join('')}</tbody></table></div></div>`;
+    }).join('') || `<p class="empty">${only ? 'No changes match these filters.' : 'Nobody on the official report matches these filters.'}</p>`);
+    $('#inj-chg-only')?.addEventListener('click', () => { S.injChangesOnly = !S.injChangesOnly; renderInjuries(); });
   }
 
   // ESPN notes
