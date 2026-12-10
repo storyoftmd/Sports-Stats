@@ -1,5 +1,4 @@
 // Courtside Edge — front end. All upstream data goes through the local server's /api/proxy (cached).
-import { AGENTS } from './agents.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
 const ESPN_WEB = 'https://site.web.api.espn.com/apis';
@@ -9,6 +8,8 @@ const POS_NAMES = { G: 'Guards', F: 'Forwards', C: 'Centers' };
 const POS_SINGLE = { G: 'Guard', F: 'Forward', C: 'Center' };
 const INJ_STATUSES = ['Out', 'Doubtful', 'Questionable', 'Probable', 'Available'];
 const INJ_REFRESH_MS = 5 * 60 * 1000;
+const HOME_REFRESH_MS = 2 * 60 * 1000;
+const ESPN_ARTICLE = 'https://content.core.api.espn.com/v1/sports/news';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -31,15 +32,6 @@ async function getJSON(u) {
   return r.json();
 }
 
-// ---------------------------------------------------------------- agent banners (agent data lives in agents.js)
-function renderBanners() {
-  $$('.agent-banner').forEach(el => {
-    const a = AGENTS.find(x => x.id === el.dataset.agent);
-    el.innerHTML = `<div class="num">#${a.num}</div><div><div class="who">${esc(a.name)} <span class="muted">· ${esc(el.dataset.title || a.title)}</span></div>
-      <div class="quote">${esc(el.dataset.tag || a.tag)}</div></div>`;
-  });
-}
-
 // Small notes the Office page reads to show what each agent last worked on (this browser only).
 const officeNote = (key, value) => { try { localStorage.setItem(`courtside-edge.office.${key}`, JSON.stringify({ ...value, at: Date.now() })); } catch { } };
 
@@ -49,9 +41,11 @@ function showTab(name) {
   $$('.panel').forEach(p => p.classList.toggle('active', p.id === `tab-${name}`));
   if (name === 'injuries' && !S.injLoadedAt) loadInjuries();
   if (name === 'banned') { renderBanned(); loadPlayerIndex(); }
+  if (name === 'home' && Date.now() - (S.homeAt || 0) > HOME_REFRESH_MS) loadHome();
   window.scrollTo({ top: 0 });
 }
 $$('.tab').forEach(t => t.onclick = () => showTab(t.dataset.tab));
+$$('[data-goto]').forEach(b => b.onclick = () => showTab(b.dataset.goto));
 
 // ---------------------------------------------------------------- shared data
 const S = { teams: [], teamById: {}, rosters: {}, gamelogs: {}, nGames: 5, propStat: 'PTS', propLine: null, h2hStat: 'PTS', h2h: null,
@@ -886,11 +880,154 @@ function banFromPlayerPage(pl, team) {
   $('#ban-reason').focus();
 }
 
+// ---------------------------------------------------------------- HOME: today's games + latest news
+const NEWS_FILTERS = [
+  ['all', 'All', () => true],
+  ['headlines', 'Headlines', a => a.type === 'HeadlineNews'],
+  ['moves', 'Trades & signings', a => /\b(trade[sd]?|trading|sign(s|ed|ing)?|waive[sd]?|acquir|deal|extension|free agen|buyout|release[sd]?|claim(s|ed)? off)\b/i.test(a.headline + ' ' + a.description)],
+  ['coaching', 'Coaches & front office', a => /\b(fired|fires|firing|hire[sd]?|hiring|coach|coaching|GM|general manager|president|front office|dismiss|interim|owner|expansion)\b/i.test(a.headline + ' ' + a.description)],
+  ['injuries', 'Injuries', a => /\b(injur|out |ruled out|sprain|strain|surgery|torn|tear|fracture|contusion|rehab|sidelined|questionable|return)/i.test(a.headline + ' ' + a.description)],
+  ['previews', 'Previews & recaps', a => a.type === 'Preview' || a.type === 'Recap'],
+  ['stories', 'Features', a => a.type === 'Story'],
+];
+const ago = iso => {
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
+  if (m < 60) return `${m || 1}m ago`;
+  if (m < 60 * 24) return `${Math.round(m / 60)}h ago`;
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+};
+const newsImg = a => (a.images || []).find(i => i.type === 'header' || i.width >= 500)?.url || a.images?.[0]?.url || '';
+const newsKind = a => ({ HeadlineNews: 'Headline', Story: 'Feature', Preview: 'Preview', Recap: 'Recap', Media: 'Video' }[a.type] || 'News');
+
+async function loadHome() {
+  S.homeAt = Date.now();
+  $('#hero-date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  if (!S.news) $('#home-news').innerHTML = loading('Loading the latest NBA news…');
+  if (!S.games) $('#home-games').innerHTML = loading("Loading today's games…");
+  await Promise.all([
+    getJSON(`${ESPN}/scoreboard`).then(d => { S.games = d.events || []; renderGames(); })
+      .catch(e => { $('#home-games').innerHTML = errBox(e); }),
+    getJSON(`${ESPN}/news?limit=50`).then(d => {
+      S.news = (d.articles || []).filter(a => a.headline).sort((a, b) => new Date(b.published) - new Date(a.published));
+      renderNews();
+    }).catch(e => { $('#home-news').innerHTML = errBox(e); }),
+  ]);
+}
+
+function renderGames() {
+  const g = S.games;
+  $('#games-sub').textContent = g.length ? `${g.length} game${g.length > 1 ? 's' : ''} · click one to compare the matchup` : '';
+  if (!g.length) { $('#home-games').innerHTML = '<p class="empty">No NBA games today.</p>'; return; }
+  $('#home-games').innerHTML = g.map(ev => {
+    const c = ev.competitions[0], st = c.status?.type || ev.status?.type || {};
+    const side = ha => c.competitors.find(x => x.homeAway === ha);
+    const away = side('away'), home = side('home');
+    const live = st.state === 'in', done = st.state === 'post';
+    const when = st.state === 'pre'
+      ? new Date(ev.date).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+      : esc(st.shortDetail || st.detail || '');
+    const odds = c.odds?.[0];
+    const row = t => {
+      const won = done && t.winner;
+      return `<div class="gs-team ${done && !t.winner ? 'lost' : ''}"><img src="${t.team.logo}" alt=""><b>${esc(t.team.abbreviation)}</b>
+        <span class="muted">${esc(t.records?.[0]?.summary || '')}</span>
+        <span class="gs-score ${won ? 'won' : ''}">${st.state === 'pre' ? '' : esc(t.score)}</span></div>`;
+    };
+    return `<button class="game-card ${live ? 'live' : ''}" data-a="${away.team.id}" data-h="${home.team.id}">
+      <div class="gs-when">${live ? '<span class="live-dot"></span>' : ''}${when}</div>
+      ${row(away)}${row(home)}
+      ${odds?.details ? `<div class="gs-odds muted">${esc(odds.details)}${odds.overUnder ? ` · O/U ${esc(odds.overUnder)}` : ''}</div>` : ''}
+    </button>`;
+  }).join('');
+  $$('#home-games .game-card').forEach(b => b.onclick = () => {
+    $('#h2h-a').value = b.dataset.a; $('#h2h-b').value = b.dataset.h;
+    showTab('h2h'); $('#h2h-go').click();
+  });
+}
+
+function renderNews() {
+  const f = NEWS_FILTERS.find(x => x[0] === (S.newsFilter || 'all'));
+  $('#news-filter').innerHTML = NEWS_FILTERS.map(([k, label, fn]) => {
+    const n = S.news.filter(fn).length;
+    return n || k === 'all' ? `<button class="chip ${k === f[0] ? 'on' : ''}" data-k="${k}">${esc(label)} <span class="muted">${n}</span></button>` : '';
+  }).join('');
+  $$('#news-filter .chip').forEach(c => c.onclick = () => { S.newsFilter = c.dataset.k; renderNews(); });
+  const list = S.news.filter(f[2]);
+  if (!list.length) { $('#home-news').innerHTML = '<p class="empty">No stories in this category right now.</p>'; return; }
+  const [top, ...rest] = list;
+  const card = (a, big) => `<button class="news-card ${big ? 'big' : ''}" data-id="${a.id}">
+      ${newsImg(a) ? `<div class="news-img" style="background-image:url('${esc(newsImg(a))}')"></div>` : '<div class="news-img none"></div>'}
+      <div class="news-body">
+        <div class="news-meta"><span class="kind k-${esc(a.type)}">${newsKind(a)}</span> ${ago(a.published)}${a.byline ? ` · ${esc(a.byline)}` : ''}</div>
+        <h3>${esc(a.headline)}</h3>
+        ${big || a.description ? `<p>${esc(a.description || '')}</p>` : ''}
+      </div></button>`;
+  $('#home-news').innerHTML = card(top, true) + `<div class="news-grid">${rest.map(a => card(a, false)).join('')}</div>`
+    + `<p class="muted news-foot">News from ESPN · updates every few minutes while this page is open.</p>`;
+  $$('#home-news .news-card').forEach(b => b.onclick = () => openArticle(b.dataset.id));
+}
+
+// Keep only simple, safe formatting from article HTML.
+function cleanStory(html) {
+  const doc = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html');
+  const KEEP = new Set(['P', 'H2', 'H3', 'H4', 'UL', 'OL', 'LI', 'B', 'STRONG', 'EM', 'I', 'BLOCKQUOTE', 'BR']);
+  const walk = node => {
+    [...node.childNodes].forEach(ch => {
+      if (ch.nodeType === 3) return;
+      if (ch.nodeType !== 1) { ch.remove(); return; }
+      walk(ch);
+      if (ch.tagName === 'A') {
+        const href = ch.getAttribute('href') || '';
+        [...ch.attributes].forEach(at => ch.removeAttribute(at.name));
+        if (/^https?:\/\//.test(href)) { ch.setAttribute('href', href); ch.setAttribute('target', '_blank'); ch.setAttribute('rel', 'noopener'); }
+      } else if (KEEP.has(ch.tagName)) {
+        [...ch.attributes].forEach(at => ch.removeAttribute(at.name));
+      } else if (['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED'].includes(ch.tagName)) {
+        ch.remove();
+      } else {
+        ch.replaceWith(...ch.childNodes);   // unknown tag (e.g. ESPN photo/video placeholders): keep its text only
+      }
+    });
+  };
+  const root = doc.body.firstChild; walk(root);
+  return root.innerHTML;
+}
+
+async function openArticle(id) {
+  const a = S.news.find(x => String(x.id) === String(id));
+  if (!a) return;
+  const web = a.links?.web?.href;
+  const head = `<div class="reader-meta"><span class="kind k-${esc(a.type)}">${newsKind(a)}</span>
+      ${new Date(a.published).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+      ${a.byline ? ` · ${esc(a.byline)}` : ''}</div>
+    <h2>${esc(a.headline)}</h2>
+    ${newsImg(a) ? `<img class="reader-img" src="${esc(newsImg(a))}" alt="">` : ''}`;
+  const foot = web ? `<p class="reader-foot"><a class="btn ghost" href="${esc(web)}" target="_blank" rel="noopener">Open on ESPN.com ↗</a></p>` : '';
+  $('#reader-body').innerHTML = head + loading('Loading the story…') + foot;
+  $('#reader').classList.remove('hidden');
+  document.body.classList.add('no-scroll');
+  let story = '';
+  try {
+    const d = await getJSON(`${ESPN_ARTICLE}/${encodeURIComponent(id)}`);
+    story = d.headlines?.[0]?.story || '';
+  } catch { }
+  if ($('#reader').classList.contains('hidden')) return;
+  $('#reader-body').innerHTML = head
+    + `<div class="reader-story">${story ? cleanStory(story) : `<p>${esc(a.description || '')}</p>
+        <p class="muted">${a.type === 'Media' ? 'This one is a video.' : 'The full story isn’t available here.'} Open it on ESPN.com to ${a.type === 'Media' ? 'watch' : 'read'} it.</p>`}</div>` + foot;
+  $('#reader .modal-card').scrollTop = 0;
+}
+function closeArticle() { $('#reader').classList.add('hidden'); document.body.classList.remove('no-scroll'); }
+$('#reader-close').onclick = closeArticle;
+$('#reader').onclick = e => { if (e.target.id === 'reader') closeArticle(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeArticle(); });
+setInterval(() => { if ($('#tab-home').classList.contains('active') && !document.hidden) loadHome(); }, HOME_REFRESH_MS);
+
 // ---------------------------------------------------------------- boot
 (async function boot() {
   const now = new Date(), y = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
   $('#season-label').textContent = `${y}-${String(y + 1).slice(2)} NBA season · stats for smarter parlays`;
-  renderBanners();
+  loadHome();
   $('#team-grid').innerHTML = loading('Loading all 30 teams…');
   try { await loadTeams(); } catch (e) { $('#team-grid').innerHTML = errBox(e); return; }
   renderTeamGrid();

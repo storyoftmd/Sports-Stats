@@ -4,36 +4,64 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Courtside Edge — NBA Stats for Smarter Parlays</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark">CE</span>
+    <button class="brand" data-goto="home" title="Home">
+      <img class="brand-ball" src="favicon.svg" alt="">
       <div>
-        <div class="brand-name">Courtside Edge</div>
+        <div class="brand-name">COURTSIDE <span>EDGE</span></div>
         <div class="brand-sub" id="season-label">NBA stats for smarter parlays</div>
       </div>
-    </div>
+    </button>
     <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="teams" role="tab">Teams &amp; Rosters<small>LeBron's Desk</small></button>
-      <button class="tab" data-tab="player" role="tab">Player Form<small>Kobe's Film Room</small></button>
-      <button class="tab" data-tab="h2h" role="tab">Head-to-Head<small>Bird's Matchups</small></button>
-      <button class="tab" data-tab="injuries" role="tab">Injury Report<small>Magic's Watch</small></button>
-      <button class="tab" data-tab="banned" role="tab">🚫 Banned List<small>MJ's Grudge List</small></button>    </nav>
+      <button class="tab active" data-tab="home" role="tab">Home<small>Today &amp; latest news</small></button>
+      <button class="tab" data-tab="teams" role="tab">Teams &amp; Rosters<small>All 30 teams</small></button>
+      <button class="tab" data-tab="player" role="tab">Player Form<small>Last 5 / 10 games</small></button>
+      <button class="tab" data-tab="h2h" role="tab">Head-to-Head<small>Season matchups</small></button>
+      <button class="tab" data-tab="injuries" role="tab">Injury Report<small>Official NBA report</small></button>
+      <button class="tab" data-tab="banned" role="tab">🚫 Banned List<small>Your grudge list</small></button>
+    </nav>
   </header>
 
   <main>
+    <!-- HOME -->
+    <section class="panel active" id="tab-home">
+      <div class="hero">
+        <img class="hero-logo" src="logo.svg" alt="Courtside Edge">
+        <div class="hero-text">
+          <div class="hero-date" id="hero-date"></div>
+          <h1>Every leg, backed by the numbers.</h1>
+          <p>Rosters, recent form, head-to-head history, the official injury report and the latest NBA news, all in one place.</p>
+          <div class="hero-actions">
+            <button class="btn" data-goto="teams">Browse all 30 teams</button>
+            <button class="btn ghost" data-goto="injuries">Today's injury report</button>
+            <button class="btn ghost" data-goto="h2h">Compare a matchup</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="home-head"><h2>Today's games</h2><span class="muted" id="games-sub"></span></div>
+      <div id="home-games" class="games-strip"></div>
+
+      <div class="home-head"><h2>Latest news</h2><div class="chips" id="news-filter"></div></div>
+      <div id="home-news"></div>
+    </section>
+
     <!-- TEAMS -->
-    <section class="panel active" id="tab-teams">
-      <div class="agent-banner" data-agent="lebron"></div>
+    <section class="panel" id="tab-teams">
+      <div class="page-intro"><h2>Teams &amp; Rosters</h2>
+        <p>Pick a team to see its full roster by Guard, Forward and Center. ★ marks who started the last game.</p></div>
       <div id="team-grid" class="team-grid"></div>
       <div id="roster-view" class="hidden"></div>
     </section>
 
     <!-- PLAYER -->
     <section class="panel" id="tab-player">
-      <div class="agent-banner" data-agent="kobe"></div>
+      <div class="page-intro"><h2>Player Form</h2>
+        <p>A player's last 5 or 10 games, every stat, and how often he clears a prop line.</p></div>
       <div class="controls">
         <label>Team <select id="pl-team"></select></label>
         <label>Player <select id="pl-player"><option value="">Pick a team first</option></select></label>
@@ -47,7 +75,8 @@
 
     <!-- HEAD TO HEAD -->
     <section class="panel" id="tab-h2h">
-      <div class="agent-banner" data-agent="bird"></div>
+      <div class="page-intro"><h2>Head-to-Head</h2>
+        <p>Every game two teams have played each other this season, compared side by side.</p></div>
       <div class="controls">
         <label>Team A <select id="h2h-a"></select></label>
         <span class="vs">vs</span>
@@ -59,7 +88,8 @@
 
     <!-- INJURIES -->
     <section class="panel" id="tab-injuries">
-      <div class="agent-banner" data-agent="magic"></div>
+      <div class="page-intro"><h2>Injury Report</h2>
+        <p>The official NBA injury report, posted every 15 minutes on game days. Pick any report to see who was listed at that time.</p></div>
       <div class="report-picker" id="inj-reports"></div>
       <h3 class="section-title" id="inj-showing">Official NBA injury report</h3>
       <div class="controls">
@@ -75,8 +105,8 @@
 
     <!-- BANNED LIST -->
     <section class="panel" id="tab-banned">
-      <div class="agent-banner" data-agent="jordan" data-title="The Banned List · MJ's Grudge List"
-        data-tag="He never forgot a bad night. Neither should your bankroll. Players stay here until they earn their way back."></div>
+      <div class="page-intro"><h2>🚫 The Banned List</h2>
+        <p>Players who burned you. They stay here until they earn their way back.</p></div>
       <div class="ban-form">
         <label class="ban-player">Player
           <input id="ban-player" list="ban-players" placeholder="Start typing a name…" autocomplete="off">
@@ -99,11 +129,18 @@
       <p class="muted">Your list is saved in this browser on this computer only, so nobody else sees it.
         "Since the ban" compares his games after you banned him with his season averages.</p>
     </section>
-
   </main>
 
+  <!-- News reader -->
+  <div class="modal hidden" id="reader" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <button class="modal-close" id="reader-close" aria-label="Close">×</button>
+      <div id="reader-body"></div>
+    </div>
+  </div>
+
   <footer class="footer">
-    Data: ESPN public feeds and the official NBA injury report. Stats can lag a few minutes after games end.
+    Data: ESPN public feeds and the official NBA injury report. News stories belong to ESPN; full articles open on ESPN.com.
     For information only. Past results don't guarantee future performance. Bet responsibly. 21+. If gambling stops being fun, call 1-800-GAMBLER.
   </footer>
 

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100">
+  <defs>
+    <!-- leather base colour -->
+    <radialGradient id="ceBall" cx="38%" cy="32%" r="75%">
+      <stop offset="0" stop-color="#f9a35a"/>
+      <stop offset=".45" stop-color="#e8721f"/>
+      <stop offset=".85" stop-color="#b9500f"/>
+      <stop offset="1" stop-color="#8a3708"/>
+    </radialGradient>
+    <!-- pebbled grip texture -->
+    <pattern id="cePebble" width="3.2" height="3.2" patternUnits="userSpaceOnUse" patternTransform="rotate(18)">
+      <circle cx="1.1" cy="1.1" r=".72" fill="#5a2204" opacity=".38"/>
+      <circle cx="2.7" cy="2.6" r=".55" fill="#5a2204" opacity=".3"/>
+      <circle cx="1" cy=".75" r=".32" fill="#ffd2a3" opacity=".35"/>
+    </pattern>
+    <!-- shading: lit from top-left, shadow bottom-right -->
+    <radialGradient id="ceShade" cx="34%" cy="28%" r="80%">
+      <stop offset="0" stop-color="#fff" stop-opacity=".34"/>
+      <stop offset=".25" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".72" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".5"/>
+    </radialGradient>
+    <radialGradient id="ceGloss" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#fff" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="ceClip"><circle cx="80" cy="50" r="46"/></clipPath>
+    <linearGradient id="ceBanner" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#244a86"/>
+      <stop offset="1" stop-color="#0f2448"/>
+    </linearGradient>
+  </defs>
+
+  <!-- drop shadow -->
+  <ellipse cx="82" cy="97" rx="34" ry="2.6" fill="#000" opacity=".35"/>
+
+  <!-- basketball -->
+  <circle cx="80" cy="50" r="46" fill="url(#ceBall)"/>
+  <g clip-path="url(#ceClip)">
+    <circle cx="80" cy="50" r="46" fill="url(#cePebble)"/>
+    <!-- channel seams: dark groove + light lip for depth -->
+    <g fill="none" stroke-linecap="round">
+      <g stroke="#1e0c02" stroke-width="3.4">
+        <path d="M80 2 C 74 26, 74 74, 80 98"/>
+        <path d="M32 49 C 56 43, 104 43, 128 49"/>
+        <path d="M47 15 C 66 34, 66 66, 47 85"/>
+        <path d="M113 15 C 94 34, 94 66, 113 85"/>
+      </g>
+      <g stroke="#ffb97a" stroke-width=".9" opacity=".55" transform="translate(1.3 1.1)">
+        <path d="M80 2 C 74 26, 74 74, 80 98"/>
+        <path d="M32 49 C 56 43, 104 43, 128 49"/>
+        <path d="M47 15 C 66 34, 66 66, 47 85"/>
+        <path d="M113 15 C 94 34, 94 66, 113 85"/>
+      </g>
+    </g>
+    <circle cx="80" cy="50" r="46" fill="url(#ceShade)"/>
+    <ellipse cx="63" cy="25" rx="13" ry="7" fill="url(#ceGloss)" transform="rotate(-32 63 25)"/>
+  </g>
+  <circle cx="80" cy="50" r="46" fill="none" stroke="#2a1003" stroke-width="2.2"/>
+
+  <!-- banner tails -->
+  <path d="M4 44 H22 V66 H4 L11 55 Z" fill="#0b1b38" stroke="#f5a524" stroke-width="2"/>
+  <path d="M156 44 H138 V66 H156 L149 55 Z" fill="#0b1b38" stroke="#f5a524" stroke-width="2"/>
+  <!-- banner -->
+  <path d="M16 38 H144 L140 62 H20 Z" fill="url(#ceBanner)" stroke="#f5a524" stroke-width="2.5" stroke-linejoin="round"/>
+  <text x="80" y="56.5" text-anchor="middle" font-family="Impact, 'Arial Black', 'Segoe UI', sans-serif" font-size="17" letter-spacing="1.2" fill="#ffffff">COURTSIDE <tspan fill="#ffb347">EDGE</tspan></text>
+</svg>

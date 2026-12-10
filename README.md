@@ -7,6 +7,7 @@ No installs needed. The server is plain Windows PowerShell (`serve.ps1`).
 ## Tabs
 | Tab | Agent | What it does |
 |---|---|---|
+| Home | Michael Jordan | Start page: today's games (scores, spread, O/U; click one to open the matchup) and the latest NBA news with filters for trades & signings, coaches & front office, injuries; click any story to read it |
 | Teams & Rosters | LeBron James | All 30 teams → roster split into Guards / Forwards / Centers (ESPN's listings). ★ = started the last game, ☆ = depth-chart starter who didn't start it |
 | Player Form | Kobe Bryant | Last 5 or last 10 games: every game's full box line, averages vs season, prop-line hit-rate checker |
 | Head-to-Head | Larry Bird | Every meeting between two teams this season: scores, team stats per game, player stats per game + average |
