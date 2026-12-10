@@ -141,6 +141,74 @@ table.mini th, table.mini td { padding: 4px 6px; }
   .gp-team img { width: 34px; height: 34px; }
 }
 
+/* Home: tonight's best spots */
+#home-spots { margin-bottom: 26px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+#home-spots > .spots-grid, #home-spots > .spots-foot, #home-spots > p { align-self: stretch; }
+.spots-hint { font-size: 12.5px; }
+.spots-progress { height: 8px; background: var(--card); border-radius: 99px; overflow: hidden; align-self: stretch; }
+.spots-progress div { height: 100%; background: var(--accent); transition: width .2s; }
+.spots-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; }
+.spots-h { margin: 0 0 8px; font-size: 15px; }
+.spot { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  padding: 8px 10px; margin-bottom: 8px; border-left: 3px solid var(--line); }
+.spot.hot { border-left-color: #ff7a45; }
+.spot.cold { border-left-color: var(--info); }
+.spot img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: var(--bg2); flex-shrink: 0; }
+.spot-main { flex: 1; min-width: 0; }
+.spot-name { font-weight: 700; }
+.spot-name .muted { font-size: 12px; font-weight: 500; }
+.spot-stat { font-size: 13px; margin-top: 2px; }
+.spot-diff { font-weight: 800; margin-left: 4px; }
+.spot.hot .spot-diff { color: #ff9a6b; }
+.spot.cold .spot-diff { color: #8cc2ff; }
+.spot-hits { font-size: 11.5px; }
+.spot-act { display: flex; flex-direction: column; gap: 4px; }
+.spot-act .btn.sm { margin: 0; white-space: nowrap; }
+.spots-foot { font-size: 12px; }
+.spot[data-why] { cursor: pointer; }
+.spot[data-why]:hover { border-color: var(--accent); }
+.spot-why { background: var(--bg2); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 10px 10px;
+  margin: -10px 0 8px; padding: 12px 14px 8px; font-size: 13px; }
+.spot-why.hot { border-left: 3px solid #ff7a45; }
+.spot-why.cold { border-left: 3px solid var(--info); }
+.why-games { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.why-games span { display: flex; flex-direction: column; align-items: center; min-width: 46px; padding: 4px 6px; border-radius: 8px;
+  background: var(--card); border: 1px solid var(--line); }
+.why-games span.over { border-color: rgba(47,191,113,.6); }
+.why-games span.under { border-color: rgba(239,77,77,.6); }
+.why-games b { font-size: 15px; }
+.why-games small { font-size: 10.5px; color: var(--muted); }
+.why-games em { font-style: normal; font-size: 12px; color: var(--muted); margin-left: 4px; }
+.spot-why ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.spot-why li { display: grid; grid-template-columns: 16px minmax(0,1fr); gap: 6px; line-height: 1.45; }
+.spot-why li > span { font-size: 11px; padding-top: 2px; }
+.why-up > span { color: var(--good); } .why-down > span { color: var(--bad); }
+.why-warn > span { color: var(--warn); } .why-info > span { color: var(--info); } .why-flat > span { color: var(--muted); }
+.spot-why p { font-size: 11.5px; margin: 8px 0 0; }
+.linkish { background: none; border: 0; padding: 0; color: var(--accent2); font: inherit; cursor: pointer; text-decoration: underline; }
+
+/* Parlay slip */
+.slip-fab { position: fixed; right: 20px; bottom: 20px; z-index: 40; background: var(--accent); color: #111; border: 0; border-radius: 999px;
+  padding: 12px 18px; font: inherit; font-weight: 800; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+.slip-fab span { background: #111; color: var(--accent2); border-radius: 999px; padding: 1px 8px; margin-left: 4px; }
+.slip-fab.pop { animation: slipPop .4s ease-out; }
+@keyframes slipPop { 40% { transform: scale(1.15); } }
+#slip-body h2 { margin: 0 0 14px; }
+#slip-body select, #slip-body input { min-width: 0; padding: 5px 6px; }
+#slip-body input[type=number] { width: 70px; }
+.slip-sum { margin: 14px 0 6px; font-size: 15px; }
+.slip-sum .muted { display: block; font-size: 12px; margin-top: 2px; }
+.slip-actions { display: flex; gap: 8px; margin: 10px 0; }
+#prop-slip-over, #prop-slip-under { align-self: end; }
+
+/* Shared banned lists */
+#ban-share-box { margin: -4px 0 16px; }
+.share-row { display: flex; gap: 8px; }
+.share-row input { flex: 1; min-width: 0; font-size: 12.5px; }
+#ban-shared { background: var(--bg2); border: 1px dashed var(--accent); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 18px; }
+.shared-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+.shared-head h3 { margin: 0; font-size: 16px; }
+
 /* Home: news */
 #news-filter .chip .muted { font-size: 11px; margin-left: 2px; }
 .news-card { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);

@@ -25,14 +25,21 @@ const pct = (m, a) => (a ? ((m / a) * 100).toFixed(1) + '%' : '–');
 const headshot = id => `https://a.espncdn.com/i/headshots/nba/players/full/${id}.png`;
 const fmtDate = d => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
-async function getJSON(u) {
-  const r = await fetch(proxy(u));
-  if (!r.ok) {
-    let m = `${r.status} ${r.statusText}`;
-    try { m = (await r.json()).error || m; } catch { }
-    throw new Error(m);
-  }
-  return r.json();
+// Same URL asked for twice at once (e.g. the slate scan and a game preview both want a game log): share one request.
+const inflight = new Map();
+function getJSON(u) {
+  if (inflight.has(u)) return inflight.get(u);
+  const p = (async () => {
+    const r = await fetch(proxy(u));
+    if (!r.ok) {
+      let m = `${r.status} ${r.statusText}`;
+      try { m = (await r.json()).error || m; } catch { }
+      throw new Error(m);
+    }
+    return r.json();
+  })().finally(() => inflight.delete(u));
+  inflight.set(u, p);
+  return p;
 }
 
 // Small notes the Office page reads to show what each agent last worked on (this browser only).
@@ -287,6 +294,8 @@ async function renderPlayer() {
     <div class="controls" style="margin-bottom:6px">
       <label>Stat <select id="prop-stat">${Object.keys(STAT_DEFS).map(k => `<option ${k === S.propStat ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
       <label>Line <input id="prop-line" type="number" step="0.5" min="0" value="${line}"></label>
+      <button class="btn ghost" id="prop-slip-over">+ Over ${line} to slip</button>
+      <button class="btn ghost" id="prop-slip-under">+ Under ${line} to slip</button>
     </div>
     <div class="prop-result">Over <b>${line}</b> ${esc(S.propStat)} in <b class="${overs / games.length >= 0.6 ? 'win' : overs / games.length <= 0.4 ? 'loss' : ''}">${overs} of ${games.length}</b> games
       (${Math.round(overs / games.length * 100)}%) · average ${fmt1(avg(games, f))} · season ${fmt1(avg(all, f))}</div>
@@ -324,6 +333,9 @@ async function renderPlayer() {
   officeNote('kobe', { player: pl.name, team: t.abbr, n: games.length, pts: +fmt1(avg(games, g => g.pts)), seasonPts: +fmt1(avg(all, g => g.pts)) });
   $('#prop-stat').onchange = e => { S.propStat = e.target.value; S.propLine = null; renderPlayer(); };
   $('#prop-line').onchange = e => { S.propLine = Math.max(0, parseFloat(e.target.value) || 0); renderPlayer(); };
+  const toSlip = side => Slip.add({ playerId: pl.id, name: pl.name, teamId: t.id, team: t.abbr, stat: S.propStat, line, side });
+  $('#prop-slip-over').onclick = () => toSlip('over');
+  $('#prop-slip-under').onclick = () => toSlip('under');
 }
 
 function initPlayerTab() {
@@ -1173,6 +1185,295 @@ $('#reader').onclick = e => { if (e.target.id === 'reader') closeArticle(); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeArticle(); });
 setInterval(() => { if ($('#tab-home').classList.contains('active') && !document.hidden) loadHome(); }, HOME_REFRESH_MS);
 
+// ---------------------------------------------------------------- MJ'S SLATE TOOLS: best spots, parlay slip, shared banned lists
+const SPOT_STATS = [   // [label, stat fn, smallest season average worth flagging, scale used for ranking]
+  ['PTS', g => g.pts, 8, 15], ['REB', g => g.reb, 4, 6], ['AST', g => g.ast, 3, 5], ['3PM', g => g.tpm, 1.5, 3], ['PRA', STAT_DEFS.PRA, 15, 25],
+];
+const halfLine = v => Math.max(0.5, Math.round(v) - 0.5);   // e.g. season 21.3 -> line 20.5
+
+async function scanSlate() {
+  const games = (S.games || []).filter(e => e.competitions[0].status?.type?.state !== 'post');
+  const box = $('#home-spots');
+  if (!games.length) { box.innerHTML = '<p class="empty">No games left to scan today.</p>'; return; }
+  // Each team's points / rebounds / assists leaders (from ESPN's scoreboard), with tonight's opponent.
+  const people = new Map();
+  for (const ev of games) {
+    const cs = ev.competitions[0].competitors;
+    for (const c of cs) {
+      const opp = cs.find(x => x !== c);
+      for (const cat of c.leaders || []) {
+        if (cat.name === 'rating') continue;
+        const a = cat.leaders?.[0]?.athlete;
+        if (a && !people.has(String(a.id))) people.set(String(a.id), { id: String(a.id), name: a.displayName, teamId: String(c.team.id),
+          team: c.team.abbreviation, opp: opp.team.abbreviation, home: c.homeAway === 'home', head: a.headshot || headshot(a.id), ev: ev.id });
+      }
+    }
+  }
+  const list = [...people.values()];
+  let done = 0;
+  const progress = () => { box.innerHTML = `<div class="spots-progress"><div style="width:${Math.round(done / list.length * 100)}%"></div></div>
+    <p class="muted">Checking ${done} of ${list.length} players…</p>`; };
+  progress();
+  await pool(list, 6, async p => { await loadGamelog(p.id).catch(() => { }); done++; progress(); });
+
+  const rows = [];
+  for (const p of list) {
+    const all = S.gamelogs[p.id] || [];
+    if (all.length < 8) continue;
+    const l5 = all.slice(0, 5);
+    for (const [label, f, min, scale] of SPOT_STATS) {
+      const s = avg(all, f), a = avg(l5, f);
+      if (!(s >= min)) continue;
+      const line = halfLine(s);
+      // diff = % change shown; rank = same change measured against a stat-sized floor, so 1 → 2 threes doesn't outrank 20 → 28 points.
+      rows.push({ p, label, s, a, diff: (a - s) / s, rank: (a - s) / Math.max(s, scale), line,
+        overs: l5.filter(g => f(g) > line).length, unders: l5.filter(g => f(g) < line).length, n: l5.length });
+    }
+  }
+  // Best stat per player only, so one player doesn't fill the list.
+  const best = (cmp) => { const seen = new Set(); return rows.sort(cmp).filter(r => !seen.has(r.p.id) && seen.add(r.p.id)); };
+  S.spots = { hot: best((x, y) => y.rank - x.rank).filter(r => r.diff >= 0.12).slice(0, 8),
+    cold: best((x, y) => x.rank - y.rank).filter(r => r.diff <= -0.12).slice(0, 8), at: new Date(), count: list.length };
+  renderSpots();
+}
+
+// The "why" box under a hot / cold player: what's behind the change, from his own game log.
+function spotWhy(r, side) {
+  const all = S.gamelogs[r.p.id] || [], l5 = all.slice(0, 5);
+  const f = SPOT_STATS.find(s => s[0] === r.label)[1];
+  const A = (g, fn) => avg(g, fn);
+  const hot = side === 'hot';
+  const reasons = [];
+
+  // 1. Role: minutes.
+  const m5 = A(l5, g => g.min), mS = A(all, g => g.min), dm = m5 - mS;
+  if (Math.abs(dm) >= 3) reasons.push([dm > 0 ? 'up' : 'down', `<b>${dm > 0 ? 'Bigger' : 'Smaller'} role:</b> ${fmt1(m5)} minutes a game lately vs ${fmt1(mS)} on the season.`
+    + (dm > 0 === hot ? ' Minutes changes tend to stick more than shooting streaks.' : '')]);
+  else reasons.push(['flat', `<b>Same role:</b> ${fmt1(m5)} minutes vs ${fmt1(mS)} season, so the change isn't from playing time.`]);
+
+  // 2. Production per minute.
+  const pm5 = A(l5, g => g.min ? f(g) / g.min : 0) * 36, pmS = A(all, g => g.min ? f(g) / g.min : 0) * 36;
+  if (pmS > 0 && Math.abs(pm5 - pmS) / pmS >= 0.12)
+    reasons.push([pm5 > pmS ? 'up' : 'down', `<b>Per 36 minutes:</b> ${fmt1(pm5)} ${r.label} lately vs ${fmt1(pmS)} season. He's ${pm5 > pmS ? 'doing more' : 'doing less'} with his time on the floor.`]);
+
+  // 3. Shooting: volume vs. accuracy (for scoring stats).
+  if (['PTS', '3PM', 'PRA'].includes(r.label)) {
+    const sum = (g, k) => g.reduce((s, x) => s + x[k], 0);
+    const fga5 = A(l5, g => g.fga), fgaS = A(all, g => g.fga), tpa5 = A(l5, g => g.tpa), tpaS = A(all, g => g.tpa);
+    const fg5 = sum(l5, 'fgm') / (sum(l5, 'fga') || 1), fgS = sum(all, 'fgm') / (sum(all, 'fga') || 1);
+    const tp5 = sum(l5, 'tpm') / (sum(l5, 'tpa') || 1), tpS = sum(all, 'tpm') / (sum(all, 'tpa') || 1);
+    const three = r.label === '3PM';
+    const [vol5, volS, acc5, accS, what] = three ? [tpa5, tpaS, tp5, tpS, '3-pointers'] : [fga5, fgaS, fg5, fgS, 'shots'];
+    const volUp = (vol5 - volS) / (volS || 1), accDiff = acc5 - accS;
+    if (Math.abs(volUp) >= 0.12) reasons.push([volUp > 0 ? 'up' : 'down', `<b>${volUp > 0 ? 'More' : 'Fewer'} ${what}:</b> ${fmt1(vol5)} attempts a game vs ${fmt1(volS)} season.`
+      + (volUp > 0 === hot ? (volUp > 0 ? ' Getting more shots is a real change, not just luck.' : ' Getting fewer shots is a real change in his role, not just a slump.') : '')]);
+    if (Math.abs(accDiff) >= 0.05) reasons.push([accDiff > 0 ? 'up' : 'down', `<b>${accDiff > 0 ? 'Shooting hot' : 'Shooting cold'}:</b> ${Math.round(acc5 * 100)}% on ${what} lately vs ${Math.round(accS * 100)}% season.`
+      + (Math.abs(volUp) < 0.12 ? ` On about the same number of attempts, so this part often ${accDiff > 0 ? 'cools off' : 'bounces back'}.` : '')]);
+  }
+
+  // 4. One game doing the work?
+  const vals = l5.map(f), ext = hot ? Math.max(...vals) : Math.min(...vals);
+  const without = (vals.reduce((s, v) => s + v, 0) - ext) / Math.max(1, vals.length - 1);
+  if (vals.length >= 4 && (hot ? without < r.s * 1.05 : without > r.s * 0.95))
+    reasons.push(['warn', `<b>One game drives it:</b> a ${ext} ${r.label} night. Without it he's at ${fmt1(without)}, close to his ${fmt1(r.s)} average.`]);
+  else if (vals.length >= 4) reasons.push([hot ? 'up' : 'down', `<b>Steady, not one fluke:</b> even leaving out his ${hot ? 'best' : 'worst'} game he's at ${fmt1(without)} vs ${fmt1(r.s)} season.`]);
+
+  // 5. Tonight's setting: home / away, and this opponent.
+  const where = all.filter(g => (g.atVs === '@') !== r.p.home);
+  if (where.length >= 3) reasons.push(['info', `<b>${r.p.home ? 'At home' : 'On the road'} tonight:</b> he averages ${fmt1(A(where, f))} ${r.label} ${r.p.home ? 'at home' : 'away'} this season (${where.length} games).`]);
+  const vs = all.filter(g => g.opp === r.p.opp);
+  if (vs.length) reasons.push(['info', `<b>Vs ${esc(r.p.opp)} this season:</b> ${vs.map(g => `${f(g)} on ${fmtDate(g.date)}`).join(', ')}.`]);
+
+  const icon = { up: '▲', down: '▼', flat: '•', warn: '⚠', info: 'ℹ' };
+  return `<div class="spot-why ${side}">
+    <div class="why-games">${l5.map(g => `<span class="${f(g) > r.line ? 'over' : f(g) < r.line ? 'under' : ''}" title="${fmtDate(g.date)} ${g.atVs} ${esc(g.opp)}">
+      <b>${f(g)}</b><small>${g.atVs === '@' ? '@' : ''}${esc(g.opp)}</small></span>`).join('')}<em>line ${r.line}</em></div>
+    <ul>${reasons.map(([k, t]) => `<li class="why-${k}"><span>${icon[k]}</span><div>${t}</div></li>`).join('')}</ul>
+    <p class="muted">Last 5 games, newest first. Based on his game log only. It can't see injuries to teammates or lineup news.</p>
+  </div>`;
+}
+
+function renderSpots() {
+  const { hot, cold, at, count } = S.spots;
+  const item = (r, side) => {
+    const ban = Ban.active(r.p.id, r.p.name);
+    return `<div class="spot ${side}" data-why="${r.p.id}" title="Click for why">
+      <img src="${esc(r.p.head)}" alt="" onerror="this.style.visibility='hidden'">
+      <div class="spot-main">
+        <div class="spot-name">${esc(r.p.name)} ${ban ? '<span class="ban-mark" title="On your banned list">🚫</span>' : ''}
+          <span class="muted">${esc(r.p.team)} ${r.p.home ? 'vs' : '@'} ${esc(r.p.opp)}</span></div>
+        <div class="spot-stat"><b>${r.label}</b> ${fmt1(r.a)} last 5 vs ${fmt1(r.s)} season
+          <span class="spot-diff">${r.diff > 0 ? '+' : ''}${Math.round(r.diff * 100)}%</span></div>
+        <div class="muted spot-hits">${side === 'hot' ? `Over ${r.line} in ${r.overs}` : `Under ${r.line} in ${r.unders}`} of ${r.n}${ban ? ' · on your banned list' : ''}</div>
+      </div>
+      <div class="spot-act">
+        <button class="btn ghost sm" data-spot="${r.p.id}" data-stat="${r.label}" data-line="${r.line}" data-side="${side === 'hot' ? 'over' : 'under'}">+ ${side === 'hot' ? 'Over' : 'Under'} ${r.line}</button>
+        <button class="btn ghost sm" data-view="${r.p.id}" data-team="${r.p.teamId}">Form →</button>
+      </div></div>
+      ${S.spotOpen === r.p.id ? spotWhy(r, side) : ''}`;
+  };
+  $('#home-spots').innerHTML = `<div class="spots-grid">
+      <div><h3 class="spots-h hot">🔥 Running hot</h3>${hot.map(r => item(r, 'hot')).join('') || '<p class="muted">Nobody well above their average.</p>'}</div>
+      <div><h3 class="spots-h cold">🧊 Cooling off</h3>${cold.map(r => item(r, 'cold')).join('') || '<p class="muted">Nobody well below their average.</p>'}</div>
+    </div>
+    <p class="muted spots-foot">Scanned ${count} players at ${at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} ·
+      each player's biggest change (12%+) shown · line = season average rounded to the nearest .5 ·
+      <button class="linkish" id="spots-rescan">Scan again</button></p>`;
+  $('#spots-rescan').onclick = scanSlate;
+  $$('#home-spots [data-why]').forEach(el => el.onclick = e => {
+    if (e.target.closest('button')) return;
+    S.spotOpen = S.spotOpen === el.dataset.why ? null : el.dataset.why;
+    renderSpots();
+  });
+  $$('#home-spots [data-view]').forEach(b => b.onclick = () => openPlayer(b.dataset.team, b.dataset.view));
+  $$('#home-spots [data-spot]').forEach(b => b.onclick = () => {
+    const p = [...hot, ...cold].find(r => r.p.id === b.dataset.spot).p;
+    Slip.add({ playerId: p.id, name: p.name, teamId: p.teamId, team: p.team, stat: b.dataset.stat, line: +b.dataset.line, side: b.dataset.side });
+  });
+}
+
+// Parlay slip: saved in this browser. Each leg: { id, playerId, name, teamId, team, stat, line, side }.
+const SLIP_KEY = 'courtside-edge.slip.v1';
+const Slip = {
+  all() { try { return JSON.parse(localStorage.getItem(SLIP_KEY)) || []; } catch { return []; } },
+  save(list) { try { localStorage.setItem(SLIP_KEY, JSON.stringify(list)); } catch { } updateSlipButton(); },
+  add(leg) {
+    const list = Slip.all();
+    const same = list.find(l => l.playerId === leg.playerId && l.stat === leg.stat);
+    if (same) Object.assign(same, { line: leg.line, side: leg.side });
+    else list.push({ id: crypto.randomUUID(), ...leg });
+    Slip.save(list);
+    flashSlip(`${leg.name} ${leg.side === 'over' ? 'over' : 'under'} ${leg.line} ${leg.stat}`);
+  },
+};
+function updateSlipButton() {
+  const n = Slip.all().length;
+  $('#slip-n').textContent = n;
+  $('#slip-open').classList.toggle('hidden', !n);
+}
+function flashSlip(text) {
+  const b = $('#slip-open');
+  b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop');
+  b.title = `Added: ${text}`;
+}
+
+async function renderSlip() {
+  const legs = Slip.all();
+  const body = $('#slip-body');
+  if (!legs.length) { body.innerHTML = '<h2>Your slip</h2><p class="empty">No legs yet. Add one from a player page or Tonight\'s best spots.</p>'; return; }
+  body.innerHTML = '<h2>Your slip</h2>' + loading('Checking each leg…');
+  await pool(legs, 4, l => loadGamelog(l.playerId));
+  if ($('#slip').classList.contains('hidden')) return;
+  const rate = (games, l) => {
+    const f = STAT_DEFS[l.stat];
+    const hits = games.filter(g => l.side === 'over' ? f(g) > l.line : f(g) < l.line).length;
+    return { hits, n: games.length, p: games.length ? hits / games.length : NaN };
+  };
+  let combined = 1;
+  const rows = legs.map(l => {
+    const all = S.gamelogs[l.playerId] || [], f = STAT_DEFS[l.stat];
+    const r5 = rate(all.slice(0, 5), l), r10 = rate(all.slice(0, 10), l), rs = rate(all, l);
+    combined *= Number.isFinite(r10.p) ? r10.p : 0;
+    const ban = Ban.active(l.playerId, l.name);
+    const cls = p => p >= 0.7 ? 'win' : p <= 0.4 ? 'loss' : '';
+    return `<tr>
+      <td class="l"><b>${esc(l.name)}</b> ${ban ? '<span class="ban-mark" title="On your banned list">🚫</span>' : ''}<div class="muted">${esc(l.team)}</div></td>
+      <td class="l"><select data-side="${l.id}"><option value="over" ${l.side === 'over' ? 'selected' : ''}>Over</option><option value="under" ${l.side === 'under' ? 'selected' : ''}>Under</option></select>
+        <input data-line="${l.id}" type="number" step="0.5" min="0" value="${l.line}"> <b>${esc(l.stat)}</b></td>
+      <td class="${cls(r5.p)}">${r5.hits}/${r5.n}</td><td class="${cls(r10.p)}">${r10.hits}/${r10.n}</td>
+      <td class="muted">${Number.isFinite(rs.p) ? Math.round(rs.p * 100) + '%' : '–'}</td>
+      <td>${fmt1(avg(all.slice(0, 5), f))}</td>
+      <td><button class="btn ghost sm danger" data-del="${l.id}" title="Remove">✕</button></td></tr>`;
+  }).join('');
+  const banned = legs.filter(l => Ban.active(l.playerId, l.name));
+  body.innerHTML = `<h2>Your slip <span class="muted">· ${legs.length} leg${legs.length > 1 ? 's' : ''}</span></h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th class="l">Player</th><th class="l">Leg</th><th>Last 5</th><th>Last 10</th><th>Season</th><th>L5 avg</th><th></th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    ${banned.length ? `<div class="ban-note">🚫 ${banned.map(l => esc(l.name)).join(', ')} ${banned.length > 1 ? 'are' : 'is'} on your banned list. Are you sure?</div>` : ''}
+    <div class="slip-sum">Rough chance every leg hits: <b>${legs.length > 1 ? (combined * 100).toFixed(1) + '%' : '–'}</b>
+      <span class="muted">(last-10 hit rates multiplied together, as if the legs were independent. Real odds differ.)</span></div>
+    <div class="slip-actions">
+      <button class="btn ghost" id="slip-copy">Copy slip</button>
+      <button class="btn ghost danger" id="slip-clear">Clear slip</button>
+    </div>
+    <p class="muted">Saved in this browser only. For research, not betting advice. Bet responsibly. 21+.</p>`;
+  const edit = (id, patch) => { Slip.save(Slip.all().map(l => l.id === id ? { ...l, ...patch } : l)); renderSlip(); };
+  $$('#slip-body [data-side]').forEach(s => s.onchange = () => edit(s.dataset.side, { side: s.value }));
+  $$('#slip-body [data-line]').forEach(i => i.onchange = () => edit(i.dataset.line, { line: Math.max(0, parseFloat(i.value) || 0) }));
+  $$('#slip-body [data-del]').forEach(b => b.onclick = () => { Slip.save(Slip.all().filter(l => l.id !== b.dataset.del)); renderSlip(); });
+  $('#slip-clear').onclick = () => { if (confirm('Remove every leg from your slip?')) { Slip.save([]); renderSlip(); } };
+  $('#slip-copy').onclick = async () => {
+    const text = Slip.all().map(l => `${l.name} (${l.team}) ${l.side === 'over' ? 'Over' : 'Under'} ${l.line} ${l.stat}`).join('\n');
+    try { await navigator.clipboard.writeText(text); $('#slip-copy').textContent = 'Copied ✓'; } catch { $('#slip-copy').textContent = 'Copy failed'; }
+  };
+}
+function initSlip() {
+  updateSlipButton();
+  const open = () => { $('#slip').classList.remove('hidden'); document.body.classList.add('no-scroll'); renderSlip(); };
+  const close = () => { $('#slip').classList.add('hidden'); document.body.classList.remove('no-scroll'); };
+  $('#slip-open').onclick = open;
+  $('#slip-close').onclick = close;
+  $('#slip').onclick = e => { if (e.target.id === 'slip') close(); };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+  window.addEventListener('storage', e => { if (e.key === SLIP_KEY) updateSlipButton(); });
+  $('#spots-scan').onclick = scanSlate;
+}
+
+// Shared banned lists: the list travels inside the link itself (no server storage), read-only for whoever opens it.
+const b64url = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64url = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
+function shareBanned() {
+  const active = Ban.all().filter(b => !b.redeemedAt).slice(0, 40);
+  const box = $('#ban-share-box');
+  box.classList.remove('hidden');
+  if (!active.length) { box.innerHTML = '<p class="muted">Ban somebody first, then share the list.</p>'; return; }
+  const by = (localStorage.getItem('courtside-edge.banned-by') || '').slice(0, 40);
+  const data = { v: 1, by, l: active.map(b => ({ n: b.name, p: b.playerId, t: b.team, ti: b.teamId, r: (b.reason || '').slice(0, 300), b: b.by, d: b.bannedAt })) };
+  const url = `${location.origin}/?bl=${b64url(JSON.stringify(data))}#banned`;
+  box.innerHTML = `<div class="share-row"><input id="ban-share-url" readonly value="${esc(url)}">
+      <button class="btn" id="ban-share-copy">Copy link</button></div>
+    <p class="muted">Anyone with this link sees your ${active.length} banned player${active.length > 1 ? 's' : ''} and your reasons (read-only). It's a snapshot: share a new link after you change your list.</p>`;
+  $('#ban-share-url').onclick = e => e.target.select();
+  $('#ban-share-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(url); $('#ban-share-copy').textContent = 'Copied ✓'; }
+    catch { $('#ban-share-url').select(); $('#ban-share-copy').textContent = 'Press Ctrl+C'; }
+  };
+}
+
+function showSharedBanned() {
+  const raw = new URLSearchParams(location.search).get('bl');
+  if (!raw) return false;
+  let data;
+  try { data = JSON.parse(unb64url(raw)); if (!Array.isArray(data.l)) throw 0; } catch { return false; }
+  const list = data.l.slice(0, 40).map(x => ({ name: String(x.n || '').slice(0, 60), playerId: /^\d+$/.test(x.p) ? x.p : null, team: String(x.t || '').slice(0, 4),
+    teamId: /^\d+$/.test(x.ti) ? x.ti : '', reason: String(x.r || '').slice(0, 300), by: String(x.b || '').slice(0, 40), bannedAt: x.d }));
+  const box = $('#ban-shared');
+  box.classList.remove('hidden');
+  const when = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
+  box.innerHTML = `<div class="shared-head"><h3>📬 ${esc(String(data.by || 'A friend').slice(0, 40))}'s banned list <span class="muted">· ${list.length} player${list.length === 1 ? '' : 's'} · read-only</span></h3>
+      <button class="btn ghost" id="ban-shared-close">Close</button></div>
+    <div class="ban-grid">${list.map((b, i) => `<div class="ban-card shared">
+      <div class="ban-top">${b.playerId ? `<img src="${headshot(b.playerId)}" alt="" onerror="this.style.visibility='hidden'">` : '<div class="ban-noimg">?</div>'}
+        <div class="ban-who"><div class="ban-name">${esc(b.name)}</div><div class="muted">${esc(b.team)}</div></div><div class="ban-stamp">BANNED</div></div>
+      <blockquote class="ban-reason-text">“${esc(b.reason)}”</blockquote>
+      <div class="muted ban-meta">Banned ${esc(when(b.bannedAt))} by <b>${esc(b.by || 'Anonymous')}</b></div>
+      <div class="ban-actions">${Ban.active(b.playerId, b.name) ? '<span class="muted">Already on your list</span>'
+        : `<button class="btn ghost" data-adopt="${i}">🚫 Add to my list</button>`}</div></div>`).join('')}</div>`;
+  $('#ban-shared-close').onclick = () => { box.classList.add('hidden'); history.replaceState(null, '', location.pathname + '#banned'); };
+  $$('#ban-shared [data-adopt]').forEach(btn => btn.onclick = () => {
+    const b = list[+btn.dataset.adopt];
+    const all = Ban.all();
+    all.unshift({ id: crypto.randomUUID(), playerId: b.playerId, name: b.name, team: b.team, teamId: b.teamId,
+      by: localStorage.getItem('courtside-edge.banned-by') || 'Anonymous', reason: `${b.reason} (from ${data.by || 'a friend'}'s list)`.slice(0, 300),
+      bannedAt: new Date().toISOString(), redeemedAt: null });
+    Ban.save(all);
+    btn.outerHTML = '<span class="muted">Added ✓</span>';
+    renderBanned(); refreshBanMarks();
+  });
+  return true;
+}
+
 // ---------------------------------------------------------------- boot
 (async function boot() {
   const now = new Date(), y = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
@@ -1185,7 +1486,10 @@ setInterval(() => { if ($('#tab-home').classList.contains('active') && !document
   initH2HTab();
   initInjuryTab();
   initBannedTab();
+  initSlip();
+  $('#ban-share').onclick = shareBanned;
   const fromHash = () => { const h = location.hash.slice(1); if (h && document.getElementById(`tab-${h}`)) showTab(h); };
-  fromHash();   // links from the Office page, e.g. /#injuries
+  if (showSharedBanned()) showTab('banned');   // a friend's shared banned-list link
+  else fromHash();   // links from the Office page, e.g. /#injuries
   window.addEventListener('hashchange', fromHash);
 })();

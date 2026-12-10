@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Courtside Edge — Site status</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .st-wrap { max-width: 860px; margin: 0 auto; padding: 24px; }
+    .st-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+    .st-top a { text-decoration: none; }
+    .st-banner { border-radius: var(--radius); padding: 16px 18px; font-size: 18px; font-weight: 800; margin-bottom: 16px; border: 1px solid var(--line); }
+    .st-banner.ok { background: rgba(47,191,113,.12); border-color: rgba(47,191,113,.5); color: #79dca5; }
+    .st-banner.warn { background: rgba(245,165,36,.12); border-color: rgba(245,165,36,.5); color: var(--accent2); }
+    .st-banner.bad { background: rgba(239,77,77,.12); border-color: rgba(239,77,77,.5); color: #ff9b9b; }
+    .st-banner small { display: block; font-size: 12.5px; font-weight: 500; color: var(--muted); margin-top: 2px; }
+    .st-row { display: grid; grid-template-columns: 22px minmax(0,1fr) auto; gap: 10px; align-items: center; background: var(--card);
+      border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; }
+    .st-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); }
+    .st-dot.ok { background: var(--good); } .st-dot.slow { background: var(--warn); } .st-dot.bad { background: var(--bad); }
+    .st-name { font-weight: 700; }
+    .st-what { color: var(--muted); font-size: 12.5px; }
+    .st-ms { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; text-align: right; }
+    .st-err { color: #ff9b9b; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="st-wrap">
+    <div class="st-top">
+      <a class="brand" href="/"><img class="brand-ball" src="favicon.svg" alt=""><div><div class="brand-name">COURTSIDE <span>EDGE</span></div>
+        <div class="brand-sub">Site status</div></div></a>
+      <button class="btn ghost" id="st-run">Check again</button>
+    </div>
+    <div id="st-banner" class="st-banner">Checking every data source…</div>
+    <div id="st-list"></div>
+    <p class="muted" id="st-foot">Re-checks every minute while this page is open. Times are how long each source took to answer through the site's server.</p>
+  </div>
+  <script type="module" src="status.js"></script>
+</body>
+</html>
