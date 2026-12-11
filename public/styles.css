@@ -715,3 +715,5 @@ textarea { background: var(--card); color: var(--text); border: 1px solid var(--
 .pb-legs { display: inline-flex; align-items: center; gap: 6px; }
 .pb-legs select { min-width: 0; width: auto; }
 .pb-legs .btn { min-width: 36px; font-size: 18px; line-height: 1; padding: 6px 10px; }
+.pb-days { flex-basis: 100%; margin-bottom: 4px; }
+.pb-warn { border: 1px solid var(--warn); border-left-width: 4px; border-radius: var(--radius); padding: 8px 12px; margin-bottom: 10px; background: var(--card); }
