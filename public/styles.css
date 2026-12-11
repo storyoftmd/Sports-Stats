@@ -640,3 +640,46 @@ textarea { background: var(--card); color: var(--text); border: 1px solid var(--
 @keyframes spin { to { transform: rotate(360deg); } }
 .error { color: var(--t-red); background: rgba(239,77,77,.08); border: 1px solid rgba(239,77,77,.3); padding: 12px; border-radius: var(--radius); }
 .footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px 24px 30px; border-top: 1px solid var(--line); line-height: 1.6; }
+
+/* Player vs Team */
+#pvt-view .good { color: var(--good); font-weight: 700; }
+#pvt-view .bad { color: var(--bad); font-weight: 700; }
+.pvt-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.pvt-card { display: flex; gap: 10px; align-items: center; text-align: left; background: var(--card); color: var(--text);
+  border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: var(--radius); padding: 10px 12px; cursor: pointer; font: inherit; }
+.pvt-card.up { border-left-color: var(--good); }
+.pvt-card.down { border-left-color: var(--bad); }
+.pvt-card:hover { background: var(--hover); }
+.pvt-card img { width: 48px; height: 48px; object-fit: cover; border-radius: 50%; background: var(--card2); flex: none; }
+.pvt-big { font-size: 18px; font-weight: 800; margin: 2px 0; }
+.pvt-big .muted { font-size: 12px; font-weight: 600; }
+.pvt-logo { width: 22px; height: 22px; vertical-align: -5px; }
+.pvt-row { cursor: pointer; }
+.pvt-row:hover, .pvt-row.open { background: var(--hover); }
+.pvt-with { font-size: 11px; }
+.pvt-chips { text-align: left; white-space: nowrap; }
+.pvt-g { display: inline-block; min-width: 26px; padding: 1px 5px; margin: 1px 2px 1px 0; border-radius: 6px; background: var(--card2);
+  border: 1px solid var(--line); font-size: 12px; text-align: center; }
+.pvt-arrow { color: var(--muted); font-size: 11px; }
+.pvt-detail > td { background: var(--bg2); text-align: left; padding: 10px 12px; }
+.pvt-tend { list-style: none; margin: 0 0 10px; padding: 0; }
+.pvt-tend li { padding: 3px 0 3px 14px; position: relative; }
+.pvt-tend li::before { content: "•"; position: absolute; left: 0; color: var(--accent); }
+.pvt-games { margin-bottom: 8px; }
+#pvt-games .chip { margin: 2px; }
+@media (max-width: 600px) {
+  .pvt-chips, .pvt-table th:nth-child(6) { display: none; }
+  .pvt-detail .table-wrap, .pvt-tend { max-width: calc(100vw - 64px); }
+}
+@media (max-width: 600px) {
+  .pvt-table th, .pvt-table td { padding: 6px 5px; white-space: normal; }
+  .pvt-table td.l { min-width: 110px; }
+  .pvt-table .badge { font-size: 10px; padding: 1px 6px; }
+}
+
+/* Phones: one swipeable row of tabs, so the sticky header stays short with 9 tabs */
+@media (max-width: 700px) {
+  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { flex: none; }
+}

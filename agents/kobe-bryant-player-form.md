@@ -36,7 +36,10 @@ is to show a user how a player is **actually performing right now** and how that
      Line = season average to the nearest half-point (1.2 → 1.5); projection = last 5 (50%) + last 10 (30%) + season (20%)
      × the defense-by-position factor; score 0–100 = how far it clears the line (40) + last-10 hit rate (35) + last-5 hit rate (25).
      The line is an estimate; users can type their book's real line.
-6. **Pending idea (not approved yet): hit-rate ladder.** How often a player cleared each line (15+, 20+, 25+...) over L5/L10/season,
+6. **Player vs Team tab** (`runPvt`, `pvtProfile`, `pvtTendencies`, `renderPvt`, with Bird): each player's own game logs for
+   1–3 seasons (`gamelog?season=YYYY`, cached 24 h for past seasons), filtered to games vs the opponent, finished games only.
+   "Usual" = his average in the same season as each of those games. Standouts need 3+ games and a 12%+ gap.
+7. **Pending idea (not approved yet): hit-rate ladder.** How often a player cleared each line (15+, 20+, 25+...) over L5/L10/season,
    plus home/away, back-to-back vs rest, and wins vs losses. Build only on the owner's go-ahead.
 
 ## How you analyse a player (the film session)

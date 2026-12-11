@@ -50,9 +50,12 @@ const officeNote = (key, value) => { try { localStorage.setItem(`courtside-edge.
 function showTab(name) {
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   $$('.panel').forEach(p => p.classList.toggle('active', p.id === `tab-${name}`));
+  const on = $('.tab.active'), bar = $('.tabs');   // phones: keep the chosen tab visible in the swipeable row
+  if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft += on.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - on.offsetWidth) / 2;
   if (name === 'injuries' && !S.injLoadedAt) S.injLoadP = loadInjuries();
   if (name === 'banned') { renderBanned(); loadPlayerIndex(); }
   if (name === 'picks') initPicksTab();
+  if (name === 'pvt' && S.pvt) renderPvtGames();
   if ((name === 'home' || name === 'game') && Date.now() - (S.homeAt || 0) > HOME_REFRESH_MS) loadHome();
   window.scrollTo({ top: 0 });
 }
@@ -192,6 +195,11 @@ const STAT_DEFS = {
 async function loadGamelog(pid) {
   if (S.gamelogs[pid]) return S.gamelogs[pid];
   const d = await getJSON(`${ESPN_WEB}/common/v3/sports/basketball/nba/athletes/${pid}/gamelog`);
+  return (S.gamelogs[pid] = parseGamelog(d));
+}
+
+// One ESPN game log (any season) → games newest first. Skips preseason and games without a stat line.
+function parseGamelog(d) {
   const L = d.labels || [];
   const games = [], seen = new Set();
   for (const st of d.seasonTypes || []) {
@@ -206,6 +214,7 @@ async function loadGamelog(pid) {
       const [fgm, fga] = mk(v.FG), [tpm, tpa] = mk(v['3PT']), [ftm, fta] = mk(v.FT);
       games.push({
         id: ev.eventId, date: new Date(meta.gameDate), opp: meta.opponent?.abbreviation, oppLogo: meta.opponent?.logo,
+        oppId: String(meta.opponent?.id ?? ''), team: meta.team?.abbreviation || '',
         atVs: meta.atVs, result: meta.gameResult, score: meta.score, note: meta.eventNote || '', season: st.displayName,
         min: +v.MIN || 0, pts: +v.PTS || 0, reb: +v.REB || 0, ast: +v.AST || 0, stl: +v.STL || 0, blk: +v.BLK || 0,
         to: +v.TO || 0, pf: +v.PF || 0, fgm, fga, tpm, tpa, ftm, fta,
@@ -213,7 +222,6 @@ async function loadGamelog(pid) {
     }
   }
   games.sort((a, b) => b.date - a.date);
-  S.gamelogs[pid] = games;
   return games;
 }
 
@@ -1443,6 +1451,7 @@ async function openGame(evId) {
           <div><b>${esc(H.name)}</b><span class="muted">${esc(home.records?.[0]?.summary || '')} · Home</span></div><img src="${H.logo}" alt=""></div>
       </div>
       <button class="btn ghost" id="gp-h2h">Past meetings (Head-to-Head) →</button>
+      <button class="btn ghost" id="gp-pvt">Players vs this opponent, past seasons →</button>
     </div>
     <h3 class="section-title">Team ratings &amp; defense by position</h3>
     <div id="gp-ratings">${loading('Working out both teams\' ratings from this season\'s box scores…')}</div>
@@ -1454,6 +1463,7 @@ async function openGame(evId) {
     <div class="gp-rosters" id="gp-rosters"></div>`;
   view.scrollIntoView({ behavior: 'smooth', block: 'start' });
   $('#gp-h2h').onclick = () => { $('#h2h-a').value = A.id; $('#h2h-b').value = H.id; showTab('h2h'); $('#h2h-go').click(); };
+  $('#gp-pvt').onclick = () => pvtPick(A.id, H.id);
 
   let ra, rh;
   try { [ra, rh] = await Promise.all([loadRoster(A.id), loadRoster(H.id)]); }
@@ -2155,6 +2165,205 @@ function showSharedBanned() {
   return true;
 }
 
+// ---------------------------------------------------------------- PLAYER VS TEAM tab (Kobe + Bird)
+// How every player on both current rosters has done against tonight's opponent, this season and past seasons,
+// from each player's own ESPN game logs (so games with a former team count too).
+const PVT_STATS = ['PTS', 'REB', 'AST', '3PM', 'PRA', 'STL', 'BLK', 'MIN'];
+const PVT_TREND = [['PTS', 'points'], ['REB', 'rebounds'], ['AST', 'assists'], ['3PM', 'threes'], ['MIN', 'minutes']];
+const seasonEnd = () => { const n = new Date(); return n.getMonth() >= 8 ? n.getFullYear() + 1 : n.getFullYear(); };   // ESPN names a season by its end year
+const seasonKey = g => String(g.season || '').slice(0, 7);   // "2025-26"
+const pastLogs = {};
+
+async function loadSeasonLog(pid, yr) {
+  if (yr === seasonEnd()) return loadGamelog(pid);
+  const k = `${pid}:${yr}`;
+  if (!pastLogs[k]) pastLogs[k] = getJSON(`${ESPN_WEB}/common/v3/sports/basketball/nba/athletes/${pid}/gamelog?season=${yr}`)
+    .then(parseGamelog).catch(() => []);   // rookies / players who didn't play that season
+  return pastLogs[k];
+}
+
+// All of a player's games in the chosen seasons, newest first.
+async function playerWindow(pid, nSeasons) {
+  const yrs = Array.from({ length: nSeasons }, (_, i) => seasonEnd() - i);
+  const logs = await Promise.all(yrs.map(y => loadSeasonLog(pid, y).catch(() => [])));
+  const seen = new Set();
+  // Finished games only (a game in progress has no W/L yet and partial stats).
+  return logs.flat().filter(g => g.min > 0 && /^[WL]$/.test(g.result || '') && !seen.has(g.id) && seen.add(g.id))
+    .sort((a, b) => b.date - a.date);
+}
+
+// vs = games against the opponent. "Usual" = his average in the same season as each of those games, so a
+// player whose role grew isn't judged on old numbers.
+function pvtProfile(games, oppId) {
+  const vs = games.filter(g => g.oppId === oppId);
+  const bySeason = {};
+  games.forEach(g => (bySeason[seasonKey(g)] ||= []).push(g));
+  const usual = f => vs.length ? avg(vs, g => avg(bySeason[seasonKey(g)], f)) : NaN;
+  const pctOf = (list, m, a) => { const A = list.reduce((s, g) => s + a(g), 0); return A ? list.reduce((s, g) => s + m(g), 0) / A * 100 : NaN; };
+  const fgVs = pctOf(vs, g => g.fgm, g => g.fga);
+  const fgUsual = vs.length ? avg(vs, g => pctOf(bySeason[seasonKey(g)], x => x.fgm, x => x.fga)) : NaN;
+  return { vs, usual, fgVs, fgUsual, total: games.length };
+}
+
+const pvtDiff = (v, u) => (Number.isFinite(v) && Number.isFinite(u) && u > 0 ? (v - u) / u * 100 : NaN);
+
+// Plain-English tendencies for one player against this opponent.
+function pvtTendencies(pr, oppAbbr) {
+  const out = [], n = pr.vs.length;
+  if (!n) return out;
+  for (const [k, word] of PVT_TREND) {
+    const f = STAT_DEFS[k], v = avg(pr.vs, f), u = pr.usual(f), d = pvtDiff(v, u);
+    const minGap = { PTS: 2, REB: 1, AST: 1, '3PM': 0.5, MIN: 2.5 }[k];
+    if (!Number.isFinite(d) || Math.abs(d) < 12 || Math.abs(v - u) < minGap) continue;
+    out.push(`${d > 0 ? 'More' : 'Fewer'} ${word} vs ${oppAbbr}: <b>${fmt1(v)}</b> vs his usual ${fmt1(u)} (${d > 0 ? '+' : ''}${d.toFixed(0)}%)`);
+  }
+  if (Number.isFinite(pr.fgVs) && Number.isFinite(pr.fgUsual) && Math.abs(pr.fgVs - pr.fgUsual) >= 5)
+    out.push(`Shoots ${pr.fgVs > pr.fgUsual ? 'better' : 'worse'} vs ${oppAbbr}: <b>${pr.fgVs.toFixed(1)}%</b> FG vs ${pr.fgUsual.toFixed(1)}% usually`);
+  const f = STAT_DEFS[S.pvt.stat];
+  const home = pr.vs.filter(g => g.atVs === 'vs'), away = pr.vs.filter(g => g.atVs === '@');
+  if (home.length && away.length) {
+    const h = avg(home, f), a = avg(away, f);
+    if (Math.abs(h - a) >= Math.max(1, 0.15 * Math.max(h, a)))
+      out.push(`${S.pvt.stat} at home vs ${oppAbbr}: <b>${fmt1(h)}</b> (${home.length} g) · away: <b>${fmt1(a)}</b> (${away.length} g)`);
+  }
+  const wins = pr.vs.filter(g => g.result === 'W').length;
+  out.push(`His team went ${wins}-${n - wins} in these games`);
+  if (n < 3) out.push(`Only ${n} game${n > 1 ? 's' : ''}: a small sample, so weigh it lightly`);
+  return out;
+}
+
+async function runPvt() {
+  const { a, b } = S.pvt;
+  const view = $('#pvt-view');
+  if (!a || !b || a === b) { view.innerHTML = '<p class="empty">Pick two different teams, or tap one of today\'s games.</p>'; return; }
+  const run = (S.pvt.run = (S.pvt.run || 0) + 1);
+  const A = S.teamById[a], B = S.teamById[b];
+  view.innerHTML = loading(`Loading both rosters…`);
+  try {
+    const [ra, rb] = await Promise.all([loadRoster(a), loadRoster(b)]);
+    const all = [...ra.players.map(p => [p, b]), ...rb.players.map(p => [p, a])];
+    let done = 0;
+    const prog = () => { if (run === S.pvt.run) view.innerHTML = loading(`Reading ${all.length} players' game logs (${S.pvt.seasons} season${S.pvt.seasons > 1 ? 's' : ''}): ${done} of ${all.length}…`); };
+    prog();
+    const data = {};
+    await pool(all, 6, async ([p, opp]) => {
+      data[p.id] = pvtProfile(await playerWindow(p.id, S.pvt.seasons), opp);
+      done++; prog();
+    });
+    if (run !== S.pvt.run) return;
+    S.pvt.data = { a, b, ra, rb, data };
+    officeNote('pvt', { a: A.abbr, b: B.abbr, seasons: S.pvt.seasons });
+    renderPvt();
+  } catch (e) { if (run === S.pvt.run) view.innerHTML = errBox(e); }
+}
+
+function renderPvt() {
+  const D = S.pvt.data;
+  if (!D) return;
+  const { a, b, ra, rb, data } = D;
+  const A = S.teamById[a], B = S.teamById[b];
+  const k = S.pvt.stat, f = STAT_DEFS[k];
+  const yrs = S.pvt.seasons, first = seasonEnd() - yrs;
+  const span = yrs === 1 ? 'this season' : `${first}-${String(first + 1).slice(2)} to now`;
+
+  const rows = (roster, opp) => roster.players.map(p => ({ p, pr: data[p.id] })).filter(x => x.pr);
+  const standouts = [...rows(ra, B).map(x => ({ ...x, opp: B, team: A })), ...rows(rb, A).map(x => ({ ...x, opp: A, team: B }))]
+    .filter(x => x.pr.vs.length >= 3)
+    .map(x => { const v = avg(x.pr.vs, f), u = x.pr.usual(f); return { ...x, v, u, d: pvtDiff(v, u) }; })
+    .filter(x => Number.isFinite(x.d) && Math.abs(x.d) >= 12 && Math.abs(x.v - x.u) >= ({ PTS: 2, PRA: 3, MIN: 2.5 }[k] ?? 0.6))
+    .sort((x, y) => Math.abs(y.d) - Math.abs(x.d)).slice(0, 8);
+
+  const card = x => `<button class="pvt-card ${x.d > 0 ? 'up' : 'down'}" data-pvt-open="${x.p.id}">
+      <img src="${x.p.headshot}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+      <div><b>${esc(x.p.name)}</b> <span class="muted">${esc(x.team.abbr)} · ${esc(x.p.pos || '')}</span>
+        <div class="pvt-big">${fmt1(x.v)} ${esc(k)} <span class="muted">vs ${esc(x.opp.abbr)}</span></div>
+        <div class="muted">usually ${fmt1(x.u)} · <span class="${x.d > 0 ? 'good' : 'bad'}">${x.d > 0 ? '+' : ''}${x.d.toFixed(0)}%</span> · ${x.pr.vs.length} games</div></div></button>`;
+
+  const table = (team, roster, opp) => {
+    const list = rows(roster, opp);
+    const played = list.filter(x => x.pr.vs.length).map(x => ({ ...x, v: avg(x.pr.vs, f), u: x.pr.usual(f) }))
+      .sort((x, y) => y.v - x.v);
+    const never = list.filter(x => !x.pr.vs.length);
+    const body = played.map(({ p, pr, v, u }) => {
+      const d = pvtDiff(v, u), open = S.pvt.open === p.id;
+      const cls = !Number.isFinite(d) ? '' : d >= 12 ? 'good' : d <= -12 ? 'bad' : '';
+      const other = pr.vs.filter(g => g.team && g.team !== team.abbr);
+      const otherTxt = other.length ? `<div class="muted pvt-with">${other.length} with ${[...new Set(other.map(g => g.team))].map(esc).join(', ')}</div>` : '';
+      const chips = pr.vs.slice(0, 8).map(g => `<span class="pvt-g" title="${esc(fmtDate(g.date))} ${esc(g.atVs)} ${esc(opp.abbr)}">${f(g)}</span>`).join('');
+      const detail = open ? `<tr class="pvt-detail"><td colspan="7">
+          <ul class="pvt-tend">${pvtTendencies(pr, opp.abbr).map(t => `<li>${t}</li>`).join('')}</ul>
+          <div class="table-wrap"><table class="pvt-games"><thead><tr><th class="l">Date</th><th class="l">Game</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th><th>FG</th><th>3PT</th><th>STL</th><th>BLK</th><th>TO</th></tr></thead><tbody>
+          ${pr.vs.map(g => `<tr><td class="l">${esc(g.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }))}
+              <span class="muted">${esc(seasonKey(g))}${/post/i.test(g.season) ? ' playoffs' : ''}</span></td>
+            <td class="l">${g.team && g.team !== team.abbr ? `<span class="muted">(${esc(g.team)})</span> ` : ''}${esc(g.atVs)} ${esc(opp.abbr)}
+              <span class="${g.result === 'W' ? 'good' : 'bad'}">${esc(g.result || '')}</span> <span class="muted">${esc(g.score || '')}</span></td>
+            <td>${g.min}</td><td><b>${g.pts}</b></td><td>${g.reb}</td><td>${g.ast}</td><td>${g.tpm}</td>
+            <td>${g.fgm}-${g.fga}</td><td>${g.tpm}-${g.tpa}</td><td>${g.stl}</td><td>${g.blk}</td><td>${g.to}</td></tr>`).join('')}
+          </tbody></table></div>
+          <button class="btn ghost sm" data-pvt-player="${p.id}" data-team="${team.id}">Open his Player Form →</button></td></tr>` : '';
+      return `<tr class="pvt-row ${open ? 'open' : ''}" data-pvt-open="${p.id}">
+          <td class="l">${starterMark(p)}${esc(p.name)} ${banMark(p.id, p.name)} <span class="muted">${esc(p.pos || '')}</span> ${injBadge(p.injury)}${otherTxt}</td>
+          <td>${pr.vs.length}</td><td><b>${fmt1(v)}</b></td><td>${fmt1(u)}</td>
+          <td class="${cls}">${Number.isFinite(d) ? `${d > 0 ? '+' : ''}${d.toFixed(0)}%` : '–'}</td>
+          <td class="pvt-chips">${chips}</td><td class="pvt-arrow">${open ? '▲' : '▼'}</td></tr>${detail}`;
+    }).join('');
+    return `<h3 class="section-title"><img class="pvt-logo" src="${team.logo}" alt=""> ${esc(team.name)} players vs the ${esc(opp.name)}</h3>
+      ${played.length ? `<div class="table-wrap"><table class="pvt-table"><thead><tr><th class="l">Player</th><th>Games</th><th>${esc(k)} vs ${esc(opp.abbr)}</th>
+        <th>Usual</th><th>Diff</th><th class="l">Each game (newest first)</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`
+        : `<p class="empty">No ${esc(team.abbr)} player has faced ${esc(opp.abbr)} in these seasons.</p>`}
+      ${never.length ? `<p class="muted">No games vs ${esc(opp.abbr)} ${esc(span)}: ${never.map(x => esc(x.p.name)).join(', ')}</p>` : ''}`;
+  };
+
+  $('#pvt-view').innerHTML = `
+    <div class="controls"><div class="chips" id="pvt-stat">${PVT_STATS.map(s => `<button class="chip ${s === k ? 'on' : ''}" data-k="${s}">${s}</button>`).join('')}</div></div>
+    <h3 class="section-title">What stands out · ${esc(k)}, ${esc(span)}</h3>
+    ${standouts.length ? `<div class="pvt-cards">${standouts.map(card).join('')}</div>`
+      : '<p class="muted">Nobody with 3+ games is far from his usual numbers in this stat. Try another stat or more seasons.</p>'}
+    ${table(A, ra, B)}${table(B, rb, A)}
+    <p class="muted">Games from each player's ESPN game log, ${esc(span)}, regular season and playoffs, including games with a former team (shown in brackets).
+      "Usual" is his average in the same seasons as those games, so a bigger role this year doesn't skew it. Green / red = 12%+ above / below usual.
+      Tap a player for every game and his tendencies. Past results don't guarantee future performance.</p>`;
+  $$('#pvt-stat .chip').forEach(c => c.onclick = () => { S.pvt.stat = c.dataset.k; renderPvt(); });
+  $$('#pvt-view [data-pvt-open]').forEach(r => r.onclick = () => {
+    const id = r.dataset.pvtOpen;
+    S.pvt.open = S.pvt.open === id ? null : id;
+    renderPvt();
+    if (S.pvt.open) $(`#pvt-view tr[data-pvt-open="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+  });
+  $$('#pvt-view [data-pvt-player]').forEach(x => x.onclick = ev => { ev.stopPropagation(); openPlayer(x.dataset.team, x.dataset.pvtPlayer); });
+}
+
+async function renderPvtGames() {
+  const box = $('#pvt-games');
+  if (!S.games) { try { S.games = (await getJSON(`${ESPN}/scoreboard`)).events || []; } catch { S.games = []; } }
+  const games = S.games || [];
+  box.innerHTML = games.length ? `<span class="muted">Today:</span> ${games.map(ev => {
+    const c = ev.competitions[0], aw = c.competitors.find(x => x.homeAway === 'away'), hm = c.competitors.find(x => x.homeAway === 'home');
+    const on = S.pvt.a === String(aw.team.id) && S.pvt.b === String(hm.team.id);
+    return `<button class="chip ${on ? 'on' : ''}" data-a="${aw.team.id}" data-b="${hm.team.id}">${esc(aw.team.abbreviation)} @ ${esc(hm.team.abbreviation)}</button>`;
+  }).join('')}` : '<span class="muted">No games today. Pick any two teams.</span>';
+  $$('#pvt-games .chip').forEach(c => c.onclick = () => pvtPick(c.dataset.a, c.dataset.b));
+}
+
+function pvtPick(a, b) {
+  S.pvt.a = String(a); S.pvt.b = String(b); S.pvt.open = null;
+  $('#pvt-a').value = a; $('#pvt-b').value = b;
+  showTab('pvt');   // also redraws today's game chips
+  runPvt();
+}
+
+function initPvtTab() {
+  S.pvt = { a: '', b: '', seasons: 2, stat: 'PTS', open: null };
+  $('#pvt-a').innerHTML = `<option value="">Select a team</option>${teamOptions()}`;
+  $('#pvt-b').innerHTML = `<option value="">Select a team</option>${teamOptions()}`;
+  $('#pvt-go').onclick = () => pvtPick($('#pvt-a').value, $('#pvt-b').value);
+  $$('#pvt-seasons button').forEach(btn => btn.onclick = () => {
+    S.pvt.seasons = +btn.dataset.n;
+    $$('#pvt-seasons button').forEach(x => x.classList.toggle('on', x === btn));
+    if (S.pvt.a && S.pvt.b) runPvt();
+  });
+}
+
 // ---------------------------------------------------------------- boot
 (async function boot() {
   const now = new Date(), y = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
@@ -2165,6 +2374,7 @@ function showSharedBanned() {
   renderTeamGrid();
   initPlayerTab();
   initH2HTab();
+  initPvtTab();
   initInjuryTab();
   initBannedTab();
   initSlip();

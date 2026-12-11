@@ -31,6 +31,7 @@
       <button class="tab" data-tab="teams" role="tab">Teams &amp; Rosters<small>All 30 teams</small></button>
       <button class="tab" data-tab="player" role="tab">Player Form<small>Last 5 / 10 games</small></button>
       <button class="tab" data-tab="h2h" role="tab">Head-to-Head<small>Past meetings</small></button>
+      <button class="tab" data-tab="pvt" role="tab">Player vs Team<small>History vs an opponent</small></button>
       <button class="tab" data-tab="injuries" role="tab">Injury Report<small>Official NBA report</small></button>
       <button class="tab" data-tab="odds" role="tab">Odds Calculator<small>Parlays, payouts &amp; value</small></button>
       <button class="tab" data-tab="banned" role="tab">🚫 Banned List<small>Your grudge list</small></button>
@@ -109,6 +110,26 @@
         <button class="btn" id="h2h-go">Compare</button>
       </div>
       <div id="h2h-view"><p class="empty">Pick two teams to compare every game they've played against each other this season.</p></div>
+    </section>
+
+    <!-- PLAYER VS TEAM -->
+    <section class="panel" id="tab-pvt">
+      <div class="page-intro"><h2>Player vs Team</h2>
+        <p>How every player on both teams has played against tonight's opponent, this season and in past seasons.
+          See who usually goes off against a team, who struggles, and their tendencies, game by game.</p></div>
+      <div class="controls" id="pvt-games"></div>
+      <div class="controls">
+        <label>Team A <select id="pvt-a"></select></label>
+        <span class="vs">vs</span>
+        <label>Team B <select id="pvt-b"></select></label>
+        <div class="seg" id="pvt-seasons">
+          <button data-n="1">This season</button>
+          <button data-n="2" class="on">+ Last season</button>
+          <button data-n="3">Last 3 seasons</button>
+        </div>
+        <button class="btn" id="pvt-go">Show history</button>
+      </div>
+      <div id="pvt-view"><p class="empty">Tap one of today's games or pick two teams.</p></div>
     </section>
 
     <!-- INJURIES -->

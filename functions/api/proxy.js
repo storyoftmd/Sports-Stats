@@ -8,6 +8,7 @@ function ttlFor(u) {
   if (/injur/.test(u)) return 300;
   if (/\/news/.test(u)) return 300;
   if (/scoreboard/.test(u)) return 60;
+  if (/gamelog\?season=/.test(u)) return 86400;   // past seasons only (Player vs Team): finished, never change
   if (/gamelog|schedule/.test(u)) return 600;
   if (/summary/.test(u)) return 21600;            // only finished games are looked up: their box scores don't change
   if (/standings/.test(u)) return 3600;
