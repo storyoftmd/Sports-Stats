@@ -161,9 +161,10 @@
           <button data-v="PTS">Points</button><button data-v="REB">Rebounds</button><button data-v="AST">Assists</button>
           <button data-v="PRA">PRA</button><button data-v="MIX" class="on">Mix</button>
         </div>
-        <div class="seg" id="pb-legs">
-          <button data-v="2">2 legs</button><button data-v="3" class="on">3</button><button data-v="4">4</button>
-          <button data-v="5">5</button><button data-v="6">6</button>
+        <div class="pb-legs" id="pb-legs">
+          <button class="btn ghost sm" data-step="-1" aria-label="Fewer legs">−</button>
+          <label class="pb-legs-sel"><select id="pb-legs-n" aria-label="Legs per parlay"></select></label>
+          <button class="btn ghost sm" data-step="1" aria-label="More legs">+</button>
         </div>
       </div>
       <div class="pb-slider">

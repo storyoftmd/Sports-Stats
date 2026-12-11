@@ -2375,6 +2375,7 @@ const PB_CAT_NAMES = { PTS: 'Points', REB: 'Rebounds', AST: 'Assists', PRA: 'PRA
 const PB_MIN_LINE = { PTS: 9.5, REB: 2.5, AST: 1.5, PRA: 14.5 };   // nothing smaller than this is a real prop
 const PB_MIN_SHARE = 0.45;   // books rarely offer alt lines below ~45% of a player's average
 const PB_N_PARLAYS = 5;
+const PB_MAX_LEGS = 16;
 const american = dec => dec >= 2 ? `+${Math.round((dec - 1) * 100)}` : `${Math.round(-100 / (dec - 1))}`;
 const pbLabel = r => r >= 85 ? 'Safest: high chance, short odds' : r >= 70 ? 'Solid: good chance, fair odds'
   : r >= 55 ? 'Coin-flip-ish: bigger payouts' : r >= 40 ? 'Risky: long odds' : 'Longshot: huge odds, slim chance';
@@ -2474,14 +2475,18 @@ function pbBuild(cat, minRating, nLegs) {
     const chance = pick.reduce((s, l) => s * l.p, 1), dec = pick.reduce((s, l) => s * (1 / l.p), 1);
     parlays.push({ legs: pick, chance, dec });
   }
-  return { parlays, nCandidates: legs.length };
+  // Most legs one parlay could have at this rating: distinct players, within the per-game limit.
+  const byGame = {};
+  for (const l of legs) (byGame[l.x.ev.id] ||= new Set()).add(l.x.p.id);
+  const maxLegs = Object.values(byGame).reduce((s, set) => s + Math.min(set.size, perGameCap), 0);
+  return { parlays, nCandidates: legs.length, maxLegs };
 }
 
 function renderPb() {
   const view = $('#pb-view');
   if (!S.pb.data) return;
   const { cat, rating, legs: nLegs } = S.pb;
-  const { parlays, nCandidates } = pbBuild(cat, rating, nLegs);
+  const { parlays, nCandidates, maxLegs } = pbBuild(cat, rating, nLegs);
   S.pb.built = parlays;
   const legRow = l => {
     const x = l.x, f = STAT_DEFS[l.stat];
@@ -2502,7 +2507,7 @@ function renderPb() {
     return `<div class="pb-card">
       <div class="pb-head"><b>Parlay ${i + 1}</b> · ${pz.legs.length} legs · ${esc(PB_CAT_NAMES[cat])}
         <span class="pb-odds">≈ ${american(pz.dec)}</span></div>
-      <div class="muted pb-sub">Chance all ${pz.legs.length} hit ≈ <b>${(pz.chance * 100).toFixed(0)}%</b> · $10 pays ≈ $${(10 * pz.dec).toFixed(2)} (fair odds) · weakest leg ${lo}</div>
+      <div class="muted pb-sub">Chance all ${pz.legs.length} hit ≈ <b>${pz.chance >= 0.1 ? (pz.chance * 100).toFixed(0) + '%' : pz.chance >= 0.001 ? (pz.chance * 100).toFixed(1) + '%' : 'under 0.1%'}</b> · $10 pays ≈ $${(10 * pz.dec).toFixed(2)} (fair odds) · weakest leg ${lo}</div>
       ${pz.legs.map(legRow).join('')}
       <button class="btn ghost sm" data-pb-slip="${i}">🎟️ Add all ${pz.legs.length} legs to my slip</button></div>`;
   };
@@ -2513,7 +2518,9 @@ function renderPb() {
       adjusted for how many points the opponent allows (PTS and PRA), minus a little if his minutes are dropping or he's day-to-day.
       Capped at 97: nothing is a lock. Odds shown are <b>fair odds</b> from that chance, with no sportsbook margin, so your book will pay less. Check real prices
       in the Odds Calculator. Legs are treated as independent; legs from the same game often aren't, and books price same-game parlays differently. For research, not betting advice. Bet responsibly. 21+.</p>`
-    : `<p class="empty">Not enough legs rated ${rating}+ for ${nLegs}-leg ${esc(PB_CAT_NAMES[cat])} parlays tonight (${nCandidates} found). Try a lower rating, fewer legs, more games, or Mix.</p>`;
+    : `<p class="empty">Not enough legs rated ${rating}+ for a ${nLegs}-leg ${esc(PB_CAT_NAMES[cat])} parlay with these games.
+        ${maxLegs >= 2 ? `The most this rating allows is <b>${maxLegs} legs</b> (one per player).` : `Only ${nCandidates} leg${nCandidates === 1 ? '' : 's'} qualified.`}
+        Try a lower rating, fewer legs${cat === 'MIX' ? ' or more games' : ', more games, or Mix'}.</p>`;
   $$('#pb-view [data-pb-slip]').forEach(b => b.onclick = () => {
     S.pb.built[+b.dataset.pbSlip].legs.forEach(l => Slip.add({ playerId: l.x.p.id, name: l.x.p.name, team: l.x.team.abbr, stat: l.stat, line: l.line, side: 'over' }));
     b.textContent = 'Added to your slip ✓';
@@ -2541,21 +2548,19 @@ async function renderPbGames() {
     }
   }
   const games = S.pb.slate;
-  if (!S.pb.games) {   // default: every game that hasn't started (or all of them, if none are left)
-    const pre = games.filter(ev => ev.competitions[0].status?.type?.state === 'pre');
-    S.pb.games = new Set((pre.length ? pre : games).map(ev => String(ev.id)));
-  }
+  if (!S.pb.games) S.pb.games = new Set(games.map(ev => String(ev.id)));   // default: every game that day
+  const allOn = games.length && games.every(ev => S.pb.games.has(String(ev.id)));
   box.innerHTML = (S.pb.note ? `<div class="muted pb-note">${esc(S.pb.note)}</div>` : '') + (games.length ? `<span class="muted">Games:</span> ${games.map(ev => {
     const c = ev.competitions[0], aw = c.competitors.find(x => x.homeAway === 'away'), hm = c.competitors.find(x => x.homeAway === 'home');
     const st = c.status?.type?.state;
     return `<button class="chip ${S.pb.games.has(String(ev.id)) ? 'on' : ''}" data-ev="${ev.id}">${esc(aw.team.abbreviation)} @ ${esc(hm.team.abbreviation)}${st === 'in' ? ' · live' : st === 'post' ? ' · final' : ''}</button>`;
-  }).join('')} <button class="chip" id="pb-all">All</button>` : '<span class="muted">No games today.</span>');
+  }).join('')} <button class="chip" id="pb-all">${allOn ? 'Clear all' : 'Select all'}</button>` : '<span class="muted">No games today.</span>');
   $$('#pb-games [data-ev]').forEach(c => c.onclick = () => {
     const id = c.dataset.ev;
     S.pb.games.has(id) ? S.pb.games.delete(id) : S.pb.games.add(id);
-    c.classList.toggle('on'); S.pb.dirty = true; pbStale();
+    S.pb.dirty = true; renderPbGames(); pbStale();
   });
-  $('#pb-all')?.addEventListener('click', () => { S.pb.games = new Set(games.map(ev => String(ev.id))); S.pb.dirty = true; renderPbGames(); pbStale(); });
+  $('#pb-all')?.addEventListener('click', () => { S.pb.games = new Set(allOn ? [] : games.map(ev => String(ev.id))); S.pb.dirty = true; renderPbGames(); pbStale(); });
 }
 const pbStale = () => { if (S.pb.data) $('#pb-go').textContent = 'Rebuild with these games'; };
 
@@ -2567,7 +2572,12 @@ function initPbTab() {
     renderPb();
   });
   seg('#pb-cat', 'cat', String);
-  seg('#pb-legs', 'legs', Number);
+  // Legs: 2 to 16 (some books allow 16-leg parlays).
+  const legSel = $('#pb-legs-n');
+  legSel.innerHTML = Array.from({ length: PB_MAX_LEGS - 1 }, (_, i) => i + 2).map(n => `<option value="${n}" ${n === S.pb.legs ? 'selected' : ''}>${n} legs</option>`).join('');
+  const setLegs = n => { S.pb.legs = Math.max(2, Math.min(PB_MAX_LEGS, n)); legSel.value = S.pb.legs; renderPb(); };
+  legSel.onchange = () => setLegs(+legSel.value);
+  $$('#pb-legs [data-step]').forEach(b => b.onclick = () => setLegs(S.pb.legs + +b.dataset.step));
   const r = $('#pb-rating');
   const showR = () => { $('#pb-rating-v').textContent = r.value; $('#pb-rating-txt').textContent = pbLabel(+r.value);
     $('#pb-rating-v').className = `pb-rate ${pbClass(+r.value)}`; };

@@ -712,3 +712,6 @@ textarea { background: var(--card); color: var(--text); border: 1px solid var(--
 #pb-games .chip { margin: 2px; }
 @media (max-width: 600px) { .pb-cards { grid-template-columns: 1fr; } }
 .pb-note { flex-basis: 100%; }
+.pb-legs { display: inline-flex; align-items: center; gap: 6px; }
+.pb-legs select { min-width: 0; width: auto; }
+.pb-legs .btn { min-width: 36px; font-size: 18px; line-height: 1; padding: 6px 10px; }
