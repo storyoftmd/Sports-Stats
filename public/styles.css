@@ -683,3 +683,32 @@ textarea { background: var(--card); color: var(--text); border: 1px solid var(--
   .tabs::-webkit-scrollbar { display: none; }
   .tab { flex: none; }
 }
+
+/* Parlay Builder */
+.pb-slider { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 2px; }
+.pb-slider label { color: var(--muted); font-size: 12px; font-weight: 600; }
+.pb-slider input[type=range] { flex: 1 1 220px; min-width: 160px; max-width: 420px; padding: 0; accent-color: var(--accent); background: none; border: 0; }
+.pb-scale { display: flex; justify-content: space-between; max-width: 560px; font-size: 11px; margin-bottom: 14px; }
+.pb-rate { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 28px; padding: 0 6px; border-radius: 8px;
+  font-weight: 800; font-size: 14px; color: #111; flex: none; }
+.pb-rate.r-hi { background: var(--good); }
+.pb-rate.r-mid { background: var(--info); }
+.pb-rate.r-lo { background: var(--warn); }
+.pb-rate.r-long { background: var(--bad); color: #fff; }
+.pb-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.pb-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+.pb-head { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.pb-odds { margin-left: auto; font-size: 18px; font-weight: 800; color: var(--accent); }
+.pb-sub { font-size: 12.5px; margin: 2px 0 8px; }
+.pb-leg { display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.pb-leg-main { min-width: 0; }
+.pb-line { margin: 2px 0; }
+.pb-why { font-size: 12px; }
+.pb-last { margin-top: 3px; font-size: 11px; }
+.pb-g { display: inline-block; min-width: 24px; padding: 0 4px; margin-right: 3px; border-radius: 5px; text-align: center; font-weight: 700; font-size: 12px; }
+.pb-g.hit { background: color-mix(in srgb, var(--good) 25%, transparent); color: var(--good); }
+.pb-g.miss { background: color-mix(in srgb, var(--bad) 22%, transparent); color: var(--bad); }
+.pb-card .btn { margin-top: 8px; }
+#pb-games .chip { margin: 2px; }
+@media (max-width: 600px) { .pb-cards { grid-template-columns: 1fr; } }
+.pb-note { flex-basis: 100%; }

@@ -33,6 +33,7 @@
       <button class="tab" data-tab="h2h" role="tab">Head-to-Head<small>Past meetings</small></button>
       <button class="tab" data-tab="pvt" role="tab">Player vs Team<small>History vs an opponent</small></button>
       <button class="tab" data-tab="injuries" role="tab">Injury Report<small>Official NBA report</small></button>
+      <button class="tab" data-tab="parlay" role="tab">Parlay Builder<small>Auto-built by rating</small></button>
       <button class="tab" data-tab="odds" role="tab">Odds Calculator<small>Parlays, payouts &amp; value</small></button>
       <button class="tab" data-tab="banned" role="tab">🚫 Banned List<small>Your grudge list</small></button>
     </nav>
@@ -147,6 +148,33 @@
       <div id="inj-official"></div>
       <h3 class="section-title">Injury notes &amp; return timelines <span class="muted">(ESPN / RotoWire)</span></h3>
       <div id="inj-notes"></div>
+    </section>
+
+    <!-- PARLAY BUILDER -->
+    <section class="panel" id="tab-parlay">
+      <div class="page-intro"><h2>Parlay Builder</h2>
+        <p>Pick a type and a rating, and get ready-made parlays from tonight's games. A high rating means safer lines and shorter odds.
+          A low rating means bigger lines, bigger payouts and a much smaller chance.</p></div>
+      <div class="controls" id="pb-games"></div>
+      <div class="controls">
+        <div class="seg" id="pb-cat">
+          <button data-v="PTS">Points</button><button data-v="REB">Rebounds</button><button data-v="AST">Assists</button>
+          <button data-v="PRA">PRA</button><button data-v="MIX" class="on">Mix</button>
+        </div>
+        <div class="seg" id="pb-legs">
+          <button data-v="2">2 legs</button><button data-v="3" class="on">3</button><button data-v="4">4</button>
+          <button data-v="5">5</button><button data-v="6">6</button>
+        </div>
+      </div>
+      <div class="pb-slider">
+        <label for="pb-rating">Leg rating</label>
+        <span class="pb-rate r-hi" id="pb-rating-v">85</span>
+        <input type="range" id="pb-rating" min="30" max="95" step="5" value="85">
+        <span class="muted" id="pb-rating-txt"></span>
+      </div>
+      <div class="pb-scale muted"><span>30 · longshot</span><span>95 · safest</span></div>
+      <div class="controls"><button class="btn" id="pb-go">Build parlays</button></div>
+      <div id="pb-view"><p class="empty">Choose a type and rating, then tap Build parlays. The first build reads every rotation player's game log, which takes a moment.</p></div>
     </section>
 
     <!-- ODDS CALCULATOR -->
