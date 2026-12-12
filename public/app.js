@@ -2746,6 +2746,326 @@ function initPbTab() {
   $('#pb-go').onclick = () => { $('#pb-go').textContent = 'Build parlays'; S.pb.dirty = false; pbLoad(); };
 }
 
+// ---------------------------------------------------------------- CHECK MY PARLAY tab (Jordan + Kobe)
+// Paste or type a parlay from any sportsbook; each leg is read, then graded with the Parlay Builder's rating method.
+const CK_ALIASES = { sga: 'Shai Gilgeous-Alexander', kat: 'Karl-Anthony Towns', jjj: 'Jaren Jackson Jr.', cp3: 'Chris Paul',
+  lebron: 'LeBron James', giannis: 'Giannis Antetokounmpo', jokic: 'Nikola Jokic', luka: 'Luka Doncic', wemby: 'Victor Wembanyama',
+  embiid: 'Joel Embiid', steph: 'Stephen Curry', kd: 'Kevin Durant', pg13: 'Paul George', spida: 'Donovan Mitchell', ja: 'Ja Morant' };
+// Most specific first: combined stats before their parts, 3-pointers before points.
+const CK_STATS = [
+  ['PRA', /\bpra\b|\bp\s*\+\s*r\s*\+\s*a\b|pts\s*\+\s*rebs?\s*\+\s*asts?|points?,?\s*(?:\+|&|and)?\s*rebounds?,?\s*(?:\+|&|and)\s*assists?/],
+  ['PR', /\bp\s*\+\s*r\b|\bpr\b|pts\s*\+\s*rebs?|points?\s*(?:\+|&|and)\s*rebounds?/],
+  ['PA', /\bp\s*\+\s*a\b|\bpa\b|pts\s*\+\s*asts?|points?\s*(?:\+|&|and)\s*assists?/],
+  ['RA', /\br\s*\+\s*a\b|\bra\b|rebs?\s*\+\s*asts?|rebounds?\s*(?:\+|&|and)\s*assists?/],
+  ['3PM', /three|3[\s-]*p(?:oint|t|m)|\b3s\b|\btreys?\b/],
+  ['PTS', /point|\bpts\b/], ['REB', /rebound|\brebs?\b|\bboards\b/], ['AST', /assist|\basts?\b|\bdimes\b/],
+  ['STL', /steal|\bstls?\b/], ['BLK', /block|\bblks?\b/],
+];
+const CK_STAT_NAMES = { PTS: 'points', REB: 'rebounds', AST: 'assists', '3PM': '3-pointers', PRA: 'pts+reb+ast', PR: 'pts+reb', PA: 'pts+ast', RA: 'reb+ast', STL: 'steals', BLK: 'blocks' };
+
+// Lowercase, accents and dots removed, everything else a single space; with a map back to the original text's positions.
+function ckNorm(s) {
+  let out = '', map = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i].normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    if (/[.'’]/.test(c)) continue;
+    if (/^[a-z0-9]$/.test(c)) { out += c; map.push(i); }
+    else if (out && !out.endsWith(' ')) { out += ' '; map.push(i); }
+  }
+  return { out, map };
+}
+
+// American (+150, -120, even) or decimal (2.5) odds → decimal.
+function ckOdds(str) {
+  const s = String(str || '').trim().toLowerCase().replace(/[−–]/g, '-');
+  if (!s) return null;
+  if (/^(even|evs?|ev)$/.test(s)) return 2;
+  const m = s.match(/^([+-]?)(\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  const v = +m[2];
+  if (m[1] === '-' && v >= 100) return 1 + 100 / v;
+  if (v >= 100) return 1 + v / 100;
+  if (!m[1] && v > 1 && v < 50) return v;
+  return null;
+}
+
+// Player names anywhere in the text; each leg is the text from one name to the next.
+function ckParse(text, index) {
+  text = text.replace(/[−–]/g, '-');
+  const { out, map } = ckNorm(text);
+  const hay = ` ${out} `, found = [], taken = [];
+  const free = (a, b) => !taken.some(([x, y]) => a < y && b > x);
+  const take = (key, player) => {
+    let from = 0, i;
+    while ((i = hay.indexOf(` ${key} `, from)) >= 0) {
+      if (free(i, i + key.length)) { taken.push([i, i + key.length]); found.push({ at: i, end: i + key.length + 1, player }); }
+      from = i + 1;
+    }
+  };
+  const byKey = new Map(), byInit = new Map(), byLast = new Map();
+  for (const p of index) {
+    const k = normName(p.name);
+    if (!k) continue;
+    byKey.set(k, p);
+    const parts = k.split(' '), last = parts.slice(1).join(' ');
+    if (parts.length > 1) {
+      const ik = `${parts[0][0]} ${last}`;
+      byInit.set(ik, byInit.has(ik) ? null : p);
+      if (last.length >= 4) byLast.set(last, byLast.has(last) ? null : p);
+    }
+  }
+  [...byKey].sort((a, b) => b[0].length - a[0].length).forEach(([k, p]) => take(k, p));
+  for (const [a, full] of Object.entries(CK_ALIASES)) { const p = byKey.get(normName(full)); if (p) take(a, p); }
+  for (const [k, p] of byInit) if (p) take(k, p);
+  for (const [k, p] of byLast) if (p) take(k, p);
+  found.sort((a, b) => a.at - b.at);
+  const orig = i => map[Math.max(0, Math.min(map.length - 1, i - 1))] ?? 0;   // hay has a leading space
+  const legs = found.map((f, n) => {
+    const start = orig(f.at + 1), end = n + 1 < found.length ? orig(found[n + 1].at + 1) : text.length;
+    const nameEnd = Math.min(end, orig(f.end - 1) + 1);
+    return ckReadLeg(f.player, text.slice(start, end).trim(), text.slice(nameEnd, end));
+  });
+  const before = found.length ? text.slice(0, orig(found[0].at + 1)).trim() : text.trim();
+  return { legs, unread: /[a-z]{3}/i.test(before) ? before : '' };
+}
+
+// Stat, line, side and odds from one leg's text (the part after the player's name).
+function ckReadLeg(player, raw, rest) {
+  const low = ' ' + rest.toLowerCase().replace(/\b\d{1,2}:\d{2}\s*(am|pm)?/g, ' ').replace(/76ers|sixers/g, ' ') + ' ';
+  const leg = { player, raw, stat: null, line: null, side: 'over', dec: null, us: null };
+  if (/quarter|\bq[1-4]\b|1st half|first half|2nd half|\b1h\b/.test(low)) leg.error = 'Quarter and half props aren\'t graded, only full games.';
+  leg.stat = (CK_STATS.find(([, re]) => re.test(low)) || [])[0] || null;
+  const om = low.match(/(?:^|[\s(@,])([+-]\d{3,5})(?![\d.])/) || low.match(/(?:^|[\s(@])(even|evs)\b/);
+  if (om) { leg.dec = ckOdds(om[1]); leg.us = om[1] === 'evs' || om[1] === 'even' ? '+100' : om[1]; }
+  const ou = low.match(/\b(over|under|o|u)\s*(\d+(?:\.\d)?)/);
+  const plus = low.match(/(?<![\d.+-])(\d{1,2}(?:\.5)?)\s*\+(?!\d)/);
+  const half = low.match(/(?<![\d.+-])(\d{1,2}\.5)(?![\d+])/);
+  const whole = low.match(/(?<![\d.+-])(\d{1,2})(?![\d.+:])/);
+  if (ou) { leg.line = +ou[2]; leg.side = /^u/.test(ou[1]) ? 'under' : 'over'; }
+  else if (plus) leg.line = Math.ceil(+plus[1]) - 0.5;
+  else if (half) leg.line = +half[1];
+  else if (whole) leg.line = +whole[1] - 0.5;   // "20 points" read as 20+
+  if (/\bunder\b|less than|fewer than/.test(low)) leg.side = 'under';
+  if (!leg.error && !leg.stat) leg.error = 'Couldn\'t tell which stat. Add points, rebounds, assists, threes, PRA and so on.';
+  else if (!leg.error && leg.line == null) leg.error = 'Couldn\'t find the line. Write it like "over 19.5" or "20+".';
+  return leg;
+}
+
+// This player's next game in the next three days (or today's, if it's already over).
+async function ckSchedule() {
+  if (S.ck.days) return S.ck.days;
+  const days = S.pb?.days || pbDays();
+  await Promise.all(days.map(async d => { if (!d.games) try { d.games = (await getJSON(`${ESPN}/scoreboard?dates=${d.ymd}`)).events || []; } catch { d.games = []; } }));
+  return (S.ck.days = days);
+}
+function ckFindGame(teamId, days) {
+  let done = null;
+  for (const [i, d] of days.entries()) for (const ev of d.games || []) {
+    const c = ev.competitions[0], me = c.competitors.find(x => String(x.team.id) === String(teamId));
+    if (!me) continue;
+    const opp = c.competitors.find(x => x !== me), state = c.status?.type?.state;
+    const g = { ev, oppId: String(opp.team.id), home: me.homeAway === 'home', state, day: i, when: new Date(ev.date) };
+    if (state !== 'post') return g;
+    if (i === 0) done ||= g;
+  }
+  return done;
+}
+
+// One leg's chance from his game log, the same way the Parlay Builder rates legs; under = the other side.
+function ckChance(games, stat, line, side, factor, risk, minDrop) {
+  const f = STAT_DEFS[stat], l5 = games.slice(0, 5), l10 = games.slice(0, 10);
+  const over = 0.25 * pbRate(l5, f, line, factor).p + 0.35 * pbRate(l10, f, line, factor).p + 0.4 * pbRate(games, f, line, factor).p;
+  let p = side === 'under' ? 1 - over : over;
+  if (side === 'over') { if (minDrop) p -= 0.05; if (risk) p *= 0.88; }
+  else if (minDrop) p += 0.03;
+  return Math.max(0.01, Math.min(0.97, p));
+}
+
+function ckGrade(leg, league, days, il) {
+  const p = leg.player, g = { ...leg, flags: [] };
+  const flag = (lvl, text) => g.flags.push({ lvl, text });
+  const ro = S.rosters[p.teamId]?.players?.find(x => x.id === p.id);
+  g.injury = ro?.injury || null;
+  g.team = S.teamById[p.teamId];
+  g.game = ckFindGame(p.teamId, days);
+  g.opp = g.game ? S.teamById[g.game.oppId] : null;
+  if (g.error) return g;
+  const all = (S.gamelogs[p.id] || []).filter(x => x.min > 0);
+  const reg = all.filter(x => /^[WL]$/.test(x.result || '') && /regular/i.test(x.season));
+  const games = reg.length >= 5 ? reg : all;
+  if (games.length < 3) { g.error = `Only ${games.length} game${games.length === 1 ? '' : 's'} played this season, too few to grade.`; return g; }
+  const f = STAT_DEFS[g.stat], o = league?.teams?.[g.game?.oppId], lg = league?.lg;
+  const ratio = o?.paPg && lg?.paPg ? o.paPg / lg.paPg : 1;
+  const factor = { PTS: 1 + (ratio - 1) * 0.5, PRA: 1 + (ratio - 1) * 0.35, PR: 1 + (ratio - 1) * 0.4, PA: 1 + (ratio - 1) * 0.4 }[g.stat] || 1;
+  g.oppRank = o?.paPg ? Object.values(league.teams).filter(x => x.paPg > o.paPg).length + 1 : null;
+  const l5 = games.slice(0, 5), l10 = games.slice(0, 10);
+  const hit = v => g.side === 'over' ? v > g.line : v < g.line;
+  const count = arr => ({ hits: arr.filter(x => hit(f(x))).length, n: arr.length });
+  Object.assign(g, { games, r5: count(l5), r10: count(l10), rs: count(games), avg: avg(games, f), l5avg: avg(l5, f) });
+  const l5min = avg(l5, x => x.min), smin = avg(games, x => x.min), minDrop = l5min < 0.85 * smin;
+  const risk = /quest|day/i.test(g.injury || '');
+  g.pModel = ckChance(games, g.stat, g.line, g.side, factor, risk, minDrop);
+  // Island Luck's price for this exact line, when they offer it (overs only).
+  const ilo = g.side === 'over' && g.game ? il?.games?.[g.game.ev.id]?.players?.[normName(p.name)]?.[g.stat]?.[g.line] : null;
+  if (ilo) g.il = ilo;
+  const dec = g.dec || ilo?.dec;
+  if (dec) { g.implied = 1 / dec; g.edge = g.pModel - g.implied; }
+  // Rating: our stats, blended 50/50 with the price's chance (margin roughly removed) when there is a price.
+  const pr = dec ? 0.5 * g.pModel + 0.5 * Math.min(0.99, g.implied / IL_MARGIN) : g.pModel;
+  g.rating = Math.max(1, Math.min(97, Math.round(pr * 100)));
+  g.p = g.rating / 100;
+  // Red flags.
+  if (/^(out|doubt)/i.test(g.injury || '')) flag('bad', `Listed ${g.injury}. Most books void a leg if the player doesn't play, but check your book's rules.`);
+  else if (risk) flag('warn', `Listed ${g.injury}: he might not play, or might play less.`);
+  if (!g.game) flag('bad', `No ${g.team?.abbr || ''} game found today or in the next two days.`);
+  else if (g.game.state === 'post') flag('bad', 'His game today has already finished.');
+  else if (g.game.state === 'in') flag('warn', 'His game has already started.');
+  else if (g.game.day > 0) flag('warn', `His next game is ${g.game.when.toLocaleDateString(undefined, { weekday: 'long' })}, not today.`);
+  if (minDrop) flag('warn', `Minutes down lately: ${fmt1(l5min)} a game over his last 5, ${fmt1(smin)} this season.`);
+  if (g.side === 'over' && g.line - g.avg >= 2 && g.line > g.avg * 1.2) flag('warn', `Line is ${fmt1(g.line - g.avg)} above his season average (${fmt1(g.avg)}).`);
+  if (g.side === 'under' && g.avg - g.line >= 2 && g.line < g.avg * 0.8) flag('warn', `Line is ${fmt1(g.avg - g.line)} below his season average (${fmt1(g.avg)}).`);
+  if (g.r10.n >= 6 && g.r10.hits / g.r10.n < 0.5) flag('bad', `Hit only ${g.r10.hits} of his last ${g.r10.n} games.`);
+  else if (g.r5.n >= 5 && g.r5.hits <= 2) flag('warn', `Cold lately: ${g.r5.hits} of his last 5.`);
+  if (games.length < 10) flag('warn', `Only ${games.length} games this season, a small sample.`);
+  if (g.edge != null && g.edge <= -0.05) flag('warn', `Price looks short: the odds say ${Math.round(g.implied * 100)}%, his stats say ${Math.round(g.pModel * 100)}%.`);
+  if (g.edge != null && g.edge >= 0.05 && !/^(out|doubt)/i.test(g.injury || '')) flag('good', `Good price: his stats say ${Math.round(g.pModel * 100)}%, the odds only ${Math.round(g.implied * 100)}%.`);
+  if (g.il && g.dec && Math.abs(g.il.dec - g.dec) > 0.02) flag(g.il.dec > g.dec ? 'warn' : 'good', `Island Luck has this at ${g.il.us} (${g.il.dec > g.dec ? 'better than' : 'worse than'} your ${g.us}).`);
+  if (Ban.active(p.id, p.name)) flag('warn', 'On your banned list.');
+  // A safer line on the same stat (rated 80+), for weak legs.
+  if (g.rating < 75) {
+    const step = g.side === 'over' ? -1 : 1;
+    // Not absurdly far from his average: overs no lower than 60% of it, unders no higher than 140%.
+    const ok = l => g.side === 'over' ? l > 0 && l >= g.avg * 0.6 : l <= g.avg * 1.4;
+    for (let l = g.line + step, k = 0; k < 10 && ok(l); l += step, k++) {
+      const pm = ckChance(games, g.stat, l, g.side, factor, risk, minDrop);
+      if (pm >= 0.8) { g.safer = { line: l, rating: Math.round(pm * 100), il: g.side === 'over' && g.game ? il?.games?.[g.game.ev.id]?.players?.[normName(p.name)]?.[g.stat]?.[l] : null }; break; }
+    }
+  }
+  return g;
+}
+
+async function ckRun() {
+  const view = $('#ck-view'), text = $('#ck-text').value;
+  if (!text.trim()) { view.innerHTML = '<p class="empty">Type or paste at least one leg first.</p>'; return; }
+  const run = (S.ck.run = (S.ck.run || 0) + 1);
+  view.innerHTML = loading('Reading your legs…');
+  try {
+    const index = await loadPlayerIndex();
+    const { legs, unread } = ckParse(text, index);
+    if (!legs.length) {
+      view.innerHTML = `<p class="empty">Couldn't find any NBA player names in that. Write each leg like <b>Tyler Herro over 19.5 points -129</b>, one per line.</p>`;
+      return;
+    }
+    view.innerHTML = loading(`Checking ${legs.length} leg${legs.length > 1 ? 's' : ''}: game logs, injuries and matchups…`);
+    const teams = [...new Set(legs.map(l => l.player.teamId))];
+    const [league, days] = await Promise.all([loadLeague().catch(() => null), ckSchedule(),
+      pool(teams, 4, t => loadRoster(t)), pool(legs, 6, l => loadGamelog(l.player.id))]);
+    // Island Luck prices for these games (optional: the check works without them).
+    const evs = [...new Map(teams.map(t => ckFindGame(t, days)).filter(x => x && x.state !== 'post').map(x => [x.ev.id, x.ev])).values()];
+    const il = evs.length ? await loadIslandLuck(evs).catch(() => null) : null;
+    if (run !== S.ck.run) return;
+    S.ck.graded = legs.map(l => ckGrade(l, league, days, il));
+    S.ck.unread = unread;
+    officeNote('check', { legs: legs.length });
+    ckRender();
+  } catch (e) { if (run === S.ck.run) view.innerHTML = errBox(e); }
+}
+
+const ckPct = c => c >= 0.1 ? (c * 100).toFixed(0) + '%' : c >= 0.001 ? (c * 100).toFixed(1) + '%' : 'under 0.1%';
+
+function ckRender() {
+  const view = $('#ck-view'), all = S.ck.graded || [];
+  const ok = all.filter(g => !g.error), bad = all.filter(g => g.error);
+  const nT = S.pb?.nTeams || 30;
+  const legRow = g => {
+    const name = `<b>${esc(g.player.name)}</b> <span class="muted">${esc(g.team?.abbr || g.player.abbr || '')}${g.opp ? ` ${g.game.home ? 'vs' : '@'} ${esc(g.opp.abbr)}` : ''}${g.game && g.game.state === 'pre'
+      ? ` · ${g.game.day ? g.game.when.toLocaleDateString(undefined, { weekday: 'short' }) + ' ' : ''}${g.game.when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : ''}</span>
+      ${injBadge(g.injury)} ${banMark(g.player.id, g.player.name)}`;
+    if (g.error) return `<div class="pb-leg"><span class="pb-rate r-long">?</span><div class="pb-leg-main">${name}
+      <div class="muted pb-why">Read: “${esc(g.raw.slice(0, 120))}”</div><ul class="ck-flags"><li class="bad">${esc(g.error)}</li>
+      ${g.flags.map(x => `<li class="${x.lvl}">${esc(x.text)}</li>`).join('')}</ul></div></div>`;
+    const f = STAT_DEFS[g.stat];
+    const last5 = g.games.slice(0, 5).map(x => { const v = f(x); return `<span class="pb-g ${(g.side === 'over' ? v > g.line : v < g.line) ? 'hit' : 'miss'}">${v}</span>`; }).join('');
+    const price = g.dec ? `your odds <b>${esc(g.us)}</b>` : g.il ? `<span class="pb-il">Island Luck <b>${esc(g.il.us)}</b></span>` : '<span class="muted">no odds entered</span>';
+    const oppNote = (g.stat === 'PTS' || g.stat === 'PRA') && g.oppRank && g.opp
+      ? ` · ${esc(g.opp.abbr)} allows the ${g.oppRank <= nT / 2 ? `${ord(g.oppRank)} most` : `${ord(nT + 1 - g.oppRank)} fewest`} points` : '';
+    return `<div class="pb-leg"><span class="pb-rate ${pbClass(g.rating)}">${g.rating}</span><div class="pb-leg-main">${name}
+      <div class="pb-line">${g.side === 'over' ? 'Over' : 'Under'} <b>${g.line}</b> ${esc(CK_STAT_NAMES[g.stat])}
+        <span class="muted">(${g.side === 'over' ? Math.ceil(g.line) + '+' : 'under ' + g.line})</span> · ${price}</div>
+      <div class="muted pb-why">Last 5 ${g.r5.hits}/${g.r5.n} · last 10 ${g.r10.hits}/${g.r10.n} · season ${g.rs.hits}/${g.rs.n} · avg ${fmt1(g.avg)} (last 5: ${fmt1(g.l5avg)})${oppNote}</div>
+      <div class="muted pb-why">His stats: ${Math.round(g.pModel * 100)}% (fair odds ${american(1 / g.pModel)})${g.implied ? ` · the odds: ${Math.round(g.implied * 100)}%` : ''}</div>
+      <div class="pb-last">${last5}<span class="muted"> last 5, newest first</span></div>
+      ${g.flags.length ? `<ul class="ck-flags">${g.flags.map(x => `<li class="${x.lvl}">${esc(x.text)}</li>`).join('')}</ul>` : ''}
+      ${g.safer ? `<div class="ck-safer">Safer: <b>${g.side === 'over' ? Math.ceil(g.safer.line) + '+' : 'under ' + g.safer.line} ${esc(CK_STAT_NAMES[g.stat])}</b> (his stats: ${g.safer.rating}%${g.safer.il ? `, Island Luck ${esc(g.safer.il.us)}` : ''})</div>` : ''}
+      </div></div>`;
+  };
+  if (!ok.length) {
+    view.innerHTML = `<div class="pb-card">${all.map(legRow).join('')}</div>`;
+    return;
+  }
+  // The whole parlay.
+  const chance = ok.reduce((s, g) => s * g.p, 1);
+  const total = ckOdds($('#ck-total').value);
+  const legsDec = !total && ok.every(g => g.dec || g.il) ? ok.reduce((s, g) => s * (g.dec || g.il.dec), 1) : null;
+  // The total covers every leg, so it can only be compared when every leg was graded.
+  const bookDec = (total && !bad.length ? total : null) || legsDec, fairDec = 1 / chance;
+  const weakest = [...ok].sort((a, b) => a.rating - b.rating).slice(0, Math.min(3, Math.max(1, Math.floor(ok.length / 3))));
+  const nBad = ok.filter(g => g.flags.some(x => x.lvl === 'bad')).length;
+  const verdict = bad.length || nBad ? ['bad', `Fix ${bad.length + nBad} leg${bad.length + nBad > 1 ? 's' : ''} first`]
+    : chance >= 0.35 ? ['good', 'Solid'] : chance >= 0.15 ? ['mid', 'Reasonable'] : chance >= 0.05 ? ['warn', 'Longshot'] : ['bad', 'Lottery ticket'];
+  // Same game / same player legs.
+  const notes = [];
+  const byGame = {};
+  ok.filter(g => g.game).forEach(g => (byGame[g.game.ev.id] ||= []).push(g));
+  for (const gs of Object.values(byGame)) if (gs.length >= 3) {
+    const ev = gs[0].game.ev.competitions[0], a = ev.competitors.find(x => x.homeAway === 'away').team.abbreviation, h = ev.competitors.find(x => x.homeAway === 'home').team.abbreviation;
+    notes.push(`${gs.length} legs from ${esc(a)} @ ${esc(h)}. Legs from one game move together: a blowout where the starters sit can sink several at once.`);
+  }
+  const byPlayer = {};
+  ok.forEach(g => (byPlayer[g.player.id] ||= []).push(g));
+  for (const gs of Object.values(byPlayer)) if (gs.length >= 2) notes.push(`${gs.length} legs on ${esc(gs[0].player.name)}: if he has an off night, they likely all miss.`);
+  const priceTxt = bookDec ? (() => {
+    const short = (fairDec - bookDec) / (fairDec - 1);
+    return `Book pays <b>${american(bookDec)}</b>${total ? '' : ' (legs multiplied)'}: $10 returns $${(10 * bookDec).toFixed(2)}.
+      A fair price for this chance would be ${american(fairDec)} ($${(10 * fairDec).toFixed(2)}).
+      ${short > 0.02 ? `You're being paid about <b>${Math.round(short * 100)}% less than fair</b>.` : short < -0.02 ? `That's <b>better than fair</b>: good value if the ratings are right.` : 'About a fair price.'}`;
+  })() : total && bad.length ? 'Fix the legs that couldn\'t be graded to compare your total odds with the real chance.'
+    : 'Add the odds to each leg, or the total parlay odds above, to see if the payout is worth it.';
+  view.innerHTML = `
+    <div class="ck-sum pb-card">
+      <div class="pb-head"><b>Your ${all.length}-leg parlay</b> <span class="ck-verdict ${verdict[0]}">${verdict[1]}</span></div>
+      <div class="pb-sub">Chance all ${ok.length} graded legs hit ≈ <b>${ckPct(chance)}</b>${bad.length ? ` <span class="muted">(${bad.length} leg${bad.length > 1 ? 's' : ''} couldn't be graded)</span>` : ''}</div>
+      <div class="pb-sub">${priceTxt}</div>
+      ${weakest.length && ok.length > 1 ? `<div class="pb-sub">Weakest leg${weakest.length > 1 ? 's' : ''}: ${weakest.map(g => {
+        const without = chance / g.p;
+        return `<b>${esc(g.player.name)}</b> ${g.side === 'over' ? Math.ceil(g.line) + '+' : 'under ' + g.line} ${esc(CK_STAT_NAMES[g.stat])} (${g.rating}; dropping it takes the chance to ${ckPct(without)})`;
+      }).join(' · ')}</div>` : ''}
+      ${notes.map(n => `<div class="pb-warn">${n}</div>`).join('')}
+      ${S.ck.unread ? `<div class="muted pb-sub">Skipped (no player name found): “${esc(S.ck.unread.slice(0, 160))}”</div>` : ''}
+      <button class="btn ghost sm" id="ck-save">🎟️ Save these legs to my slip</button>
+    </div>
+    <div class="pb-card">${all.map(legRow).join('')}</div>
+    <p class="muted">Rating = his hit rate at that line over the last 5 (25%), last 10 (35%) and season (40%), adjusted for the opponent's defense,
+      his minutes and injury status. When a leg has odds, half the rating comes from the chance those odds imply. Unders are rated as the other side of the over.
+      Legs are treated as independent, though legs from the same game often aren't. For research, not betting advice. Bet responsibly. 21+.</p>`;
+  $('#ck-save').onclick = () => {
+    ok.forEach(g => Slip.add({ playerId: g.player.id, name: g.player.name, team: g.team?.abbr || g.player.abbr, stat: g.stat, line: g.line, side: g.side }));
+    $('#ck-save').textContent = 'Saved to your slip ✓';
+  };
+}
+
+function initCheckTab() {
+  S.ck = {};
+  $('#ck-go').onclick = ckRun;
+  $('#ck-clear').onclick = () => { $('#ck-text').value = ''; $('#ck-total').value = ''; $('#ck-view').innerHTML = ''; S.ck.graded = null; };
+  $('#ck-slip').onclick = () => {
+    const legs = Slip.all();
+    if (!legs.length) { $('#ck-view').innerHTML = '<p class="empty">Your slip is empty. Add legs from the Parlay Builder or a player page first.</p>'; return; }
+    $('#ck-text').value = legs.map(l => `${l.name} ${l.side === 'under' ? 'under' : 'over'} ${l.line} ${CK_STAT_NAMES[l.stat] || l.stat}`).join('\n');
+    ckRun();
+  };
+}
+
 // ---------------------------------------------------------------- boot
 (async function boot() {
   const now = new Date(), y = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
@@ -2758,6 +3078,7 @@ function initPbTab() {
   initH2HTab();
   initPvtTab();
   initPbTab();
+  initCheckTab();
   initInjuryTab();
   initBannedTab();
   initSlip();
