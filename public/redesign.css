@@ -1,0 +1,136 @@
+﻿/* Courtside Edge redesign ("clean sportsbook"): loaded after styles.css. Works with every theme (uses its variables). */
+
+/* ---------- Type and spacing */
+:root {
+  --font-body: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-display: "Barlow Condensed", "Arial Narrow", Impact, sans-serif;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+  font-family: var(--font-body);
+}
+body { font-size: 14px; line-height: 1.45; -webkit-font-smoothing: antialiased; }
+table, .num, .pb-odds, .tk-stats b, .pb-line, .pb-why, .ck-flags, .spark, .gp-total, .oc-card, .slip-sum { font-variant-numeric: tabular-nums; }
+h1, h2, h3, .page-intro h2, .home-head h2, .section-title, .tk-title, .tk-stats b, .pb-odds, .brand-name, .hero h1 {
+  font-family: var(--font-display); letter-spacing: .01em;
+}
+.page-intro h2 { font-size: 26px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.home-head h2, .section-title { font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.brand-name { font-weight: 700; font-size: 24px; letter-spacing: .06em; }
+.hero h1 { font-weight: 700; font-size: 40px; line-height: 1.05; }
+.tab { font-weight: 600; }
+
+/* ---------- Shared pieces: avatar, rating ring, last-10 chart */
+.av { position: relative; flex: none; width: 42px; height: 42px; border-radius: 50%; overflow: hidden;
+  background: var(--card2); border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; }
+.av b { font-size: 13px; color: var(--muted); font-weight: 600; }
+.av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 15%; transform: scale(1.35) translateY(8%); }
+
+.ring { flex: none; display: block; }
+.ring-track { fill: none; stroke: var(--line); stroke-width: 4; }
+.ring-arc { fill: none; stroke-width: 4; stroke-linecap: round; stroke-dasharray: var(--v) var(--c); animation: ringfill .9s cubic-bezier(.2,.7,.2,1) both; }
+.ring text { font-family: var(--font-display); font-weight: 700; font-size: 15px; fill: var(--text); }
+.ring.r-hi .ring-arc { stroke: var(--good); }
+.ring.r-mid .ring-arc { stroke: var(--info); }
+.ring.r-lo .ring-arc { stroke: var(--warn); }
+.ring.r-long .ring-arc { stroke: var(--bad); }
+.ring.r-none .ring-arc { stroke: transparent; }
+@keyframes ringfill { from { stroke-dasharray: 0 var(--c); } }
+
+.spark { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 28px; margin-top: var(--s2); max-width: 150px; }
+.spark i { flex: 1; min-width: 5px; max-width: 11px; border-radius: 2px 2px 0 0; transform-origin: bottom; animation: barup .5s ease-out both; }
+.spark i.hit { background: var(--good); }
+.spark i.miss { background: var(--bad); opacity: .85; }
+.spark-line { position: absolute; left: -3px; right: -3px; border-top: 1.5px dashed var(--muted); z-index: 1; pointer-events: none; }
+.spark-cap { font-size: 11px; color: var(--muted); margin-top: 2px; }
+@keyframes barup { from { transform: scaleY(0); } }
+
+/* ---------- Ticket cards (Parlay Builder, Check My Parlay) */
+.tk { padding: 0; overflow: hidden; border-radius: 16px; animation: cardin .45s ease-out both; }
+.pb-cards > .tk:nth-child(2) { animation-delay: .06s; } .pb-cards > .tk:nth-child(3) { animation-delay: .12s; }
+.pb-cards > .tk:nth-child(4) { animation-delay: .18s; } .pb-cards > .tk:nth-child(5) { animation-delay: .24s; }
+@keyframes cardin { from { opacity: 0; transform: translateY(10px); } }
+.tk-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s4) var(--s4) var(--s3); }
+.tk-kicker { font-size: 12px; color: var(--muted); letter-spacing: .02em; }
+.tk-title { font-size: 22px; font-weight: 700; line-height: 1.1; margin-top: 2px; }
+.tk .ck-verdict { margin-left: 0; white-space: nowrap; font-size: 12.5px; padding: 4px 12px; }
+.tk-leg { display: grid; grid-template-columns: 42px minmax(0, 1fr) 46px; gap: var(--s3); align-items: start; padding: var(--s3) var(--s4); border-top: 1px solid var(--line); }
+.tk-leg .ring { margin-top: 2px; }
+.tk-name { line-height: 1.3; }
+.tk-name b { font-size: 15px; }
+.tk-name .muted { font-size: 12px; }
+.tk .pb-line { margin: 3px 0 1px; font-size: 13.5px; }
+.tk .pb-why { font-size: 12px; margin-top: 2px; }
+.tk-tear { position: relative; border-top: 2px dashed var(--line); margin: var(--s1) var(--s4) 0; }
+.tk-tear::before, .tk-tear::after { content: ""; position: absolute; top: -9px; width: 16px; height: 16px; border-radius: 50%; background: var(--bg); border: 1px solid var(--line); }
+.tk-tear::before { left: -25px; } .tk-tear::after { right: -25px; }
+.tk-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); padding: var(--s4) var(--s4) var(--s2); }
+.tk-stats.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tk-stats span { display: block; font-size: 11.5px; color: var(--muted); }
+.tk-stats b { display: block; font-size: 24px; font-weight: 700; line-height: 1.15; }
+.tk-stats b.good { color: var(--good); } .tk-stats b.bad { color: var(--bad); }
+.tk-notes { padding: 0 var(--s4); font-size: 12.5px; }
+.tk-notes > div { margin-top: var(--s1); }
+.tk-notes a { color: var(--accent); }
+.tk-notes .pb-warn { margin: var(--s2) 0 0; }
+.tk-actions { display: flex; gap: var(--s2); padding: var(--s3) var(--s4) var(--s4); }
+.tk-actions .btn { flex: 1; margin-top: 0; }
+.tk .ck-flags { margin-top: var(--s2); }
+@media (max-width: 420px) { .tk-stats.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tk-stats b { font-size: 21px; } }
+
+/* ---------- Loading: placeholder shapes instead of a bare spinner */
+.loading { padding: var(--s5) var(--s3); }
+.loading::before { display: none; }
+.sk-wrap { display: grid; gap: 10px; max-width: 560px; margin: 0 auto var(--s3); }
+.sk { border-radius: 10px; background: linear-gradient(90deg, var(--card) 0%, var(--card2) 50%, var(--card) 100%); background-size: 200% 100%; animation: shimmer 1.3s linear infinite; }
+.sk.l1 { height: 14px; width: 55%; } .sk.l2 { height: 14px; width: 80%; } .sk.c { height: 56px; }
+.loading-msg { font-size: 13px; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+/* ---------- Phones: bottom tab bar + More sheet */
+.bnav, .bsheet { display: none; }
+@media (max-width: 700px) {
+  .topbar .tabs { display: none; }
+  .topbar { padding: 8px 16px; gap: 12px; }
+  .brand-ball { width: 34px; height: 34px; }
+  .brand-name { font-size: 21px; }
+  main { padding: 16px 14px 104px; }
+  .footer { padding-bottom: 96px; }
+  .bnav { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 45;
+    background: var(--topbar); backdrop-filter: blur(8px); border-top: 1px solid var(--line); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
+  .bnav button { background: none; border: 0; color: var(--muted); font: inherit; font-size: 11px; font-weight: 600; display: flex; flex-direction: column;
+    align-items: center; gap: 3px; padding: 4px 0; cursor: pointer; border-radius: 10px; }
+  .bnav button svg { width: 22px; height: 22px; }
+  .bnav button.on { color: var(--accent); }
+  .slip-fab { bottom: calc(76px + env(safe-area-inset-bottom)); right: 14px; }
+  .bsheet:not([hidden]) { display: flex; position: fixed; inset: 0; z-index: 44; background: rgba(5,8,12,.6); align-items: flex-end; }
+  .bsheet-card { width: 100%; background: var(--bg2); border-top: 1px solid var(--line); border-radius: 18px 18px 0 0;
+    padding: var(--s4) var(--s4) calc(84px + env(safe-area-inset-bottom)); animation: sheetup .25s ease-out both; }
+  .bsheet-card h3 { margin: 0 0 var(--s3); font-size: 18px; text-transform: uppercase; letter-spacing: .04em; }
+  .bsheet-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+  .bsheet-grid button { text-align: left; background: var(--card); border: 1px solid var(--line); color: var(--text); border-radius: 12px;
+    padding: 10px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+  .bsheet-grid button small { display: block; color: var(--muted); font-weight: 400; font-size: 11.5px; margin-top: 2px; }
+  .bsheet-grid button.on { border-color: var(--accent); }
+  @keyframes sheetup { from { transform: translateY(40px); opacity: 0; } }
+}
+
+/* ---------- Phones: each player in the matchup tables becomes a small card */
+@media (max-width: 600px) {
+  .gp-roster .table-wrap { overflow: visible; }
+  .gp-roster table, .gp-roster tbody, .gp-roster tfoot { display: block; width: 100%; }
+  .gp-roster thead { display: none; }
+  .gp-roster tr.gp-row, .gp-roster tr.gp-total { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 8px;
+    padding: 10px 12px; margin-bottom: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .gp-roster tr.gp-row td, .gp-roster tr.gp-total td { border: 0; padding: 0; text-align: left; background: none; }
+  .gp-roster tr.gp-row td:first-child, .gp-roster tr.gp-total td:first-child { grid-column: 1 / -1; font-size: 14px; }
+  .gp-roster tr.gp-row td[data-l]::before, .gp-roster tr.gp-total td[data-l]::before { content: attr(data-l); display: block; font-size: 10.5px; color: var(--muted); font-weight: 500; }
+  .gp-roster tr.gp-row td.pos-cell { display: none; }
+  .gp-roster tr.gp-total td:empty { display: none; }
+  .gp-roster tr.gp-detail { display: block; margin: -4px 0 10px; }
+  .gp-roster tr.gp-detail > td { display: block; border-radius: 0 0 12px 12px; }
+  .gp-roster tr.gp-detail .table-wrap, .gp-roster tr.gp-detail table.mini { display: table; width: 100%; }
+}
+
+/* ---------- Motion off for people who ask for less */
+@media (prefers-reduced-motion: reduce) {
+  .ring-arc, .spark i, .tk, .sk, .bsheet-card { animation: none !important; }
+}

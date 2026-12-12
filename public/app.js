@@ -19,7 +19,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const proxy = u => `/api/proxy?u=${encodeURIComponent(u)}`;
-const loading = msg => `<div class="loading">${esc(msg)}</div>`;
+const loading = msg => `<div class="loading"><div class="sk-wrap" aria-hidden="true"><div class="sk l1"></div><div class="sk c"></div><div class="sk l2"></div></div><div class="loading-msg">${esc(msg)}</div></div>`;
 const errBox = e => `<div class="error">Couldn't load data: ${esc(e.message || e)}. Check your connection and that the local server is running, then try again.</div>`;
 const fmt1 = n => (Number.isFinite(n) ? n.toFixed(1) : '–');
 const pct = (m, a) => (a ? ((m / a) * 100).toFixed(1) + '%' : '–');
@@ -58,9 +58,20 @@ function showTab(name) {
   if (name === 'pvt' && S.pvt) renderPvtGames();
   if (name === 'parlay' && S.pb) renderPbGames();
   if ((name === 'home' || name === 'game') && Date.now() - (S.homeAt || 0) > HOME_REFRESH_MS) loadHome();
+  // Phones: bottom bar (one of its four tabs, or More for the rest) and the More sheet.
+  const inBar = $$('#bnav [data-tab]').some(b => b.dataset.tab === name);
+  $$('#bnav button').forEach(b => b.classList.toggle('on', b.dataset.tab === name || (!inBar && b.hasAttribute('data-more'))));
+  $$('#bsheet-grid button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+  $('#bsheet') && ($('#bsheet').hidden = true);
   window.scrollTo({ top: 0 });
 }
 $$('.tab').forEach(t => t.onclick = () => showTab(t.dataset.tab));
+// Phone bottom bar + More sheet (built from the same tab list, so it stays in step with it).
+$('#bsheet-grid').innerHTML = $$('.tabs .tab').map(t => `<button data-tab="${t.dataset.tab}">${t.innerHTML}</button>`).join('');
+$$('#bnav [data-tab], #bsheet-grid [data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+$('#bnav [data-more]').onclick = () => { $('#bsheet').hidden = !$('#bsheet').hidden; };
+$('#bsheet').onclick = e => { if (e.target.id === 'bsheet') $('#bsheet').hidden = true; };
+$$('#bnav button').forEach(b => b.classList.toggle('on', b.dataset.tab === 'home'));
 $$('[data-goto]').forEach(b => b.onclick = () => showTab(b.dataset.goto));
 
 // ---------------------------------------------------------------- shared data
@@ -1789,9 +1800,9 @@ function renderGameRoster(T, Opp, roster, key) {
   const body = rows.map(({ p, g }) => {
     const vs = vsOpp(p.id, Opp.abbr);
     const mp = matchupProj(p, defSide), pr = profileOf(p, mySide);
-    const ratingCells = `<td class="proj ${mp ? 'dvp-' + softness(mp.f)[0] : ''}" title="${mp ? `Last-5 ${fmt1(mp.base)} × ${Opp.abbr} defense vs ${POS_NAMES[mp.pos].toLowerCase()} (${mp.f >= 1 ? '+' : ''}${Math.round((mp.f - 1) * 100)}%)` : ''}">${mp ? fmt1(mp.proj) : rated ? '–' : '…'}</td>
-      <td>${pr ? fmt1(pr.stl) : rated ? '–' : '…'}</td><td>${pr ? fmt1(pr.blk) : rated ? '–' : '…'}</td><td>${pr ? fmt1(pr.dreb) : rated ? '–' : '…'}</td>
-      <td class="${pr ? (pr.pm >= 0 ? 'win' : 'loss') : ''}">${pr ? (pr.pm >= 0 ? '+' : '') + fmt1(pr.pm) : rated ? '–' : '…'}</td>`;
+    const ratingCells = `<td data-l="Proj PTS" class="proj ${mp ? 'dvp-' + softness(mp.f)[0] : ''}" title="${mp ? `Last-5 ${fmt1(mp.base)} × ${Opp.abbr} defense vs ${POS_NAMES[mp.pos].toLowerCase()} (${mp.f >= 1 ? '+' : ''}${Math.round((mp.f - 1) * 100)}%)` : ''}">${mp ? fmt1(mp.proj) : rated ? '–' : '…'}</td>
+      <td data-l="STL">${pr ? fmt1(pr.stl) : rated ? '–' : '…'}</td><td data-l="BLK">${pr ? fmt1(pr.blk) : rated ? '–' : '…'}</td><td data-l="DREB">${pr ? fmt1(pr.dreb) : rated ? '–' : '…'}</td>
+      <td data-l="+/-" class="${pr ? (pr.pm >= 0 ? 'win' : 'loss') : ''}">${pr ? (pr.pm >= 0 ? '+' : '') + fmt1(pr.pm) : rated ? '–' : '…'}</td>`;
     const detail = open.has(p.id) && g?.length ? `<tr class="gp-detail"><td colspan="14">
         ${mp ? `<div class="rt-why"><b>Why ${fmt1(mp.proj)} projected points</b>${ratingWhy(`proj:${mySide}:${p.id}`)}</div>` : ''}
         ${pr ?`<div class="mu-def">Season profile (${pr.n} games): ${fmt1(pr.min)} min · ${fmt1(pr.pts36)} pts per 36 · ${Number.isFinite(pr.ts) ? Math.round(pr.ts * 100) + '% TS' : ''} ·
@@ -1804,11 +1815,11 @@ function renderGameRoster(T, Opp, roster, key) {
         <button class="btn ghost sm" data-full="${p.id}">Full player page →</button></td></tr>` : '';
     return `<tr class="gp-row ${isOut(p) ? 'out' : ''} ${open.has(p.id) ? 'open' : ''}" data-pid="${p.id}">
       <td class="l"><span class="caret">${open.has(p.id) ? '▾' : '▸'}</span> ${starterMark(p)}<b>${esc(p.name)}</b> ${banMark(p.id, p.name)}${injBadge(p.injury)}</td>
-      <td class="l muted">${esc(p.espnPos || '')}</td>
-      <td>${A(g, x => x.min)}</td><td><b>${A(g, x => x.pts)}</b></td><td>${A(g, x => x.reb)}</td><td>${A(g, x => x.ast)}</td>
-      <td>${A(g, x => x.tpm)}</td><td>${A(g, x => x.pts + x.reb + x.ast)}</td>
+      <td class="l muted pos-cell">${esc(p.espnPos || '')}</td>
+      <td data-l="MIN">${A(g, x => x.min)}</td><td data-l="PTS"><b>${A(g, x => x.pts)}</b></td><td data-l="REB">${A(g, x => x.reb)}</td><td data-l="AST">${A(g, x => x.ast)}</td>
+      <td data-l="3PM">${A(g, x => x.tpm)}</td><td data-l="PRA">${A(g, x => x.pts + x.reb + x.ast)}</td>
       ${ratingCells}
-      <td class="muted">${vs ? fmt1(avg(vs, x => x.pts)) : '–'}</td></tr>${detail}`;
+      <td data-l="vs ${esc(Opp.abbr)}" class="muted">${vs ? fmt1(avg(vs, x => x.pts)) : '–'}</td></tr>${detail}`;
   }).join('');
   const box = document.getElementById(`gp-r-${key}`) || (() => {
     const d = document.createElement('div'); d.id = `gp-r-${key}`; d.className = 'gp-roster'; $('#gp-rosters').appendChild(d); return d;
@@ -1822,8 +1833,8 @@ function renderGameRoster(T, Opp, roster, key) {
       <th title="Points per game against ${esc(Opp.name)} this season">vs ${esc(Opp.abbr)}</th></tr></thead><tbody>${body ||
         `<tr><td class="l muted" colspan="14">No ${esc(groupName.toLowerCase())} listed.</td></tr>`}</tbody>
       ${live.length ? `<tfoot><tr class="gp-total"><td class="l" colspan="2">${esc(groupName)} total <span class="muted">(${live.length} playing${rows.some(r => !isOut(r.p) && !r.g) ? ', still loading…' : ''})</span></td>
-        <td></td><td><b>${tot(x => x.pts)}</b></td><td>${tot(x => x.reb)}</td><td>${tot(x => x.ast)}</td><td>${tot(x => x.tpm)}</td>
-        <td>${tot(x => x.pts + x.reb + x.ast)}</td><td colspan="6"></td></tr></tfoot>` : ''}</table></div>`;
+        <td></td><td data-l="PTS"><b>${tot(x => x.pts)}</b></td><td data-l="REB">${tot(x => x.reb)}</td><td data-l="AST">${tot(x => x.ast)}</td><td data-l="3PM">${tot(x => x.tpm)}</td>
+        <td data-l="PRA">${tot(x => x.pts + x.reb + x.ast)}</td><td colspan="6"></td></tr></tfoot>` : ''}</table></div>`;
   $$('.gp-row', box).forEach(r => r.onclick = () => {
     open.has(r.dataset.pid) ? open.delete(r.dataset.pid) : open.add(r.dataset.pid);
     renderGameRoster(T, Opp, roster, key);
@@ -2462,6 +2473,37 @@ const pbLabel = r => r >= 85 ? 'Safest: high chance, short odds' : r >= 70 ? 'So
   : r >= 55 ? 'Coin-flip-ish: bigger payouts' : r >= 40 ? 'Risky: long odds' : 'Longshot: huge odds, slim chance';
 const pbClass = r => r >= 85 ? 'r-hi' : r >= 70 ? 'r-mid' : r >= 55 ? 'r-lo' : 'r-long';
 
+// ---- Shared ticket pieces (redesign): face with initials fallback, rating ring, last-10 chart, verdict.
+const initials = n => String(n || '').split(/\s+/).filter(Boolean).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+const avatar = (pid, name) => `<span class="av"><b>${esc(initials(name))}</b>${pid ? `<img src="${headshot(pid)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span>`;
+function ring(r) {
+  const c = 2 * Math.PI * 18, known = Number.isFinite(r), v = known ? (Math.max(0, Math.min(100, r)) / 100) * c : 0;
+  return `<svg class="ring ${known ? pbClass(r) : 'r-none'}" width="46" height="46" viewBox="0 0 44 44" role="img" aria-label="${known ? `Rating ${r}` : 'Not rated'}">
+    <circle class="ring-track" cx="22" cy="22" r="18"/><circle class="ring-arc" cx="22" cy="22" r="18" style="--c:${c.toFixed(1)};--v:${v.toFixed(1)}" transform="rotate(-90 22 22)"/>
+    <text x="22" y="27" text-anchor="middle">${known ? r : '?'}</text></svg>`;
+}
+// Last 10 games, oldest to newest; bars green when the leg would have hit, with the line drawn across.
+function spark(games, f, line, side = 'over') {
+  const gs = games.slice(0, 10).reverse();
+  if (!gs.length) return '';
+  const vals = gs.map(f), top = Math.max(line * 1.35, ...vals, 1), H = 28;
+  const hits = vals.filter(v => side === 'over' ? v > line : v < line).length;
+  return `<div class="spark" title="Last ${gs.length} games, oldest to newest: ${vals.join(', ')}. Line ${line}." role="img" aria-label="Hit ${hits} of the last ${gs.length}">
+    <span class="spark-line" style="bottom:${(line / top * H).toFixed(1)}px"></span>
+    ${vals.map((v, i) => `<i class="${(side === 'over' ? v > line : v < line) ? 'hit' : 'miss'}" style="height:${Math.max(2, Math.round(v / top * H))}px;animation-delay:${i * 30}ms"></i>`).join('')}</div>
+    <div class="spark-cap">Last ${gs.length}: hit ${hits}, oldest → newest</div>`;
+}
+const parlayVerdict = c => c >= 0.35 ? ['good', 'Solid'] : c >= 0.15 ? ['mid', 'Reasonable'] : c >= 0.05 ? ['warn', 'Longshot'] : ['bad', 'Lottery ticket'];
+const chancePct = c => c >= 0.1 ? (c * 100).toFixed(0) + '%' : c >= 0.001 ? (c * 100).toFixed(1) + '%' : 'under 0.1%';
+// Share a ticket as text (phone share sheet, or copy where sharing isn't available).
+async function shareTicket(btn, text) {
+  try {
+    if (navigator.share) { await navigator.share({ title: 'Courtside Edge parlay', text }); return; }
+    await navigator.clipboard.writeText(text);
+    btn.textContent = 'Copied ✓';
+  } catch { }
+}
+
 function pbRate(games, f, line, factor) {
   const hits = games.filter(g => f(g) * factor > line).length;
   return { hits, n: games.length, p: (hits + 0.5) / (games.length + 1) };   // never 0% or 100% on a small sample
@@ -2639,33 +2681,40 @@ function renderPb() {
     const nT = S.pb.nTeams || 30;
     const oppNote = (l.stat === 'PTS' || l.stat === 'PRA') && x.oppRank
       ? `· <span class="muted">${esc(x.opp.abbr)} allows the ${x.oppRank <= nT / 2 ? `${ord(x.oppRank)} most` : `${ord(nT + 1 - x.oppRank)} fewest`} points</span>` : '';
-    return `<div class="pb-leg">
-      <span class="pb-rate ${pbClass(l.rating)}">${l.rating}</span>
-      <div class="pb-leg-main"><b>${esc(x.p.name)}</b> <span class="muted">${esc(x.team.abbr)} ${x.p.t.home ? 'vs' : '@'} ${esc(x.opp.abbr)} · ${esc(x.p.pos || '')}</span>
-        ${x.p.risk ? injBadge(x.p.injury) : ''} ${banMark(x.p.id, x.p.name)}
+    return `<div class="tk-leg">
+      ${avatar(x.p.id, x.p.name)}
+      <div class="tk-main"><div class="tk-name"><b>${esc(x.p.name)}</b> <span class="muted">${esc(x.team.abbr)} ${x.p.t.home ? 'vs' : '@'} ${esc(x.opp.abbr)} · ${esc(x.p.pos || '')}</span>
+        ${x.p.risk ? injBadge(x.p.injury) : ''} ${banMark(x.p.id, x.p.name)}</div>
         ${l.il ? `<div class="pb-line"><b>${Math.ceil(l.line)}+</b> ${esc(l.stat)} <span class="muted">(over ${l.line})</span> ·
             <span class="pb-il">Island Luck <b>${esc(l.il.us)}</b></span></div>
           <div class="muted pb-why">Book's chance ${Math.round(l.il.implied * 100)}% · our stats ${Math.round(l.pModel * 100)}% ·
             <span class="${l.il.edge >= 0.03 ? 'pb-edge-good' : l.il.edge <= -0.05 ? 'pb-edge-bad' : ''}">edge ${l.il.edge >= 0 ? '+' : ''}${Math.round(l.il.edge * 100)}</span></div>`
         : `<div class="pb-line">Over <b>${l.line}</b> ${esc(l.stat)} <span class="muted">(${Math.ceil(l.line)}+)</span> · est. ${american(1 / l.p)}</div>`}
         <div class="muted pb-why">Last 5 ${l.r5.hits}/${l.r5.n} · last 10 ${l.r10.hits}/${l.r10.n} · season ${l.rs.hits}/${l.rs.n} · avg ${fmt1(l.seasonAvg)} (last 5: ${fmt1(l.l5avg)}) ${oppNote}</div>
-        <div class="pb-last">${last5}<span class="muted"> last 5, newest first</span></div></div></div>`;
+        ${spark(x.games, f, l.line, 'over')}</div>
+      ${ring(l.rating)}</div>`;
   };
+  const dayTitle = dayName === 'tonight' ? 'Tonight' : (S.pb.days?.[S.pb.day]?.long || 'That day');
   const card = (pz, i) => {
     const lo = Math.min(...pz.legs.map(l => l.rating));
-    const chanceTxt = pz.chance >= 0.1 ? (pz.chance * 100).toFixed(0) + '%' : pz.chance >= 0.001 ? (pz.chance * 100).toFixed(1) + '%' : 'under 0.1%';
+    const chanceTxt = chancePct(pz.chance), v = parlayVerdict(pz.chance), dec = pz.ilDec || pz.dec;
     const games = [...new Set(pz.legs.map(l => l.x.ev.id))];
     const ilLinks = pz.ilDec ? games.map(id => { const x = pz.legs.find(l => l.x.ev.id === id).x;
       return `<a href="https://www.islandluck.com/sports#event/${x.ilId}" target="_blank" rel="noopener">${esc(x.p.t.home ? `${x.opp.abbr} @ ${x.team.abbr}` : `${x.team.abbr} @ ${x.opp.abbr}`)}</a>`; }).join(' · ') : '';
-    return `<div class="pb-card">
-      <div class="pb-head"><b>Parlay ${i + 1}</b> · ${pz.legs.length} legs · ${esc(PB_CAT_NAMES[cat])}
-        <span class="pb-odds">${pz.ilDec ? american(pz.ilDec) : '≈ ' + american(pz.dec)}</span></div>
-      ${pz.ilDec ? `<div class="muted pb-sub">Chance all ${pz.legs.length} hit ≈ <b>${chanceTxt}</b> · $10 pays <b>$${(10 * pz.ilDec).toFixed(2)}</b> at Island Luck's odds · weakest leg ${lo}
-          ${games.length < pz.legs.length ? '<br>Same-game legs: Island Luck prices the combined slip itself, often a little lower than this.' : ''}
-          <br>Open on Island Luck: ${ilLinks}</div>`
-      : `<div class="muted pb-sub">Chance all ${pz.legs.length} hit ≈ <b>${chanceTxt}</b> · $10 pays ≈ $${(10 * pz.dec).toFixed(2)} (fair odds) · weakest leg ${lo}</div>`}
+    return `<div class="pb-card tk">
+      <div class="tk-head"><div><div class="tk-kicker">Parlay ${i + 1} · ${pz.legs.length} legs · ${esc(PB_CAT_NAMES[cat])}</div>
+        <div class="tk-title">${esc(dayTitle)}</div></div>
+        <span class="ck-verdict ${v[0]}">${v[1]} · ${chanceTxt}</span></div>
       ${pz.legs.map(legRow).join('')}
-      <button class="btn ghost sm" data-pb-slip="${i}">🎟️ Add all ${pz.legs.length} legs to my slip</button></div>`;
+      <div class="tk-tear"></div>
+      <div class="tk-stats">
+        <div><span>${pz.ilDec ? 'Island Luck odds' : 'Fair odds'}</span><b>${american(dec)}</b></div>
+        <div><span>$10 pays</span><b>$${(10 * dec).toFixed(2)}</b></div>
+        <div><span>Weakest leg</span><b>${lo}</b></div></div>
+      <div class="tk-notes muted">
+        ${pz.ilDec ? `${games.length < pz.legs.length ? '<div>Same-game legs: Island Luck prices the combined slip itself, often a little lower than this.</div>' : ''}
+          <div>Open on Island Luck: ${ilLinks}</div>` : '<div>Fair odds from the ratings, with no sportsbook margin: your book will pay less.</div>'}</div>
+      <div class="tk-actions"><button class="btn ghost sm" data-pb-slip="${i}">Add to slip</button><button class="btn ghost sm" data-pb-share="${i}">Share</button></div></div>`;
   };
   // Island Luck status + on/off switch.
   const il = S.pb.il, useIL = pbUseIL();
@@ -2698,6 +2747,11 @@ function renderPb() {
   $$('#pb-view [data-pb-slip]').forEach(b => b.onclick = () => {
     S.pb.built[+b.dataset.pbSlip].legs.forEach(l => Slip.add({ playerId: l.x.p.id, name: l.x.p.name, team: l.x.team.abbr, stat: l.stat, line: l.line, side: 'over' }));
     b.textContent = 'Added to your slip ✓';
+  });
+  $$('#pb-view [data-pb-share]').forEach(b => b.onclick = () => {
+    const pz = S.pb.built[+b.dataset.pbShare], dec = pz.ilDec || pz.dec;
+    shareTicket(b, `${pz.legs.length}-leg parlay (${dayTitle})\n` + pz.legs.map(l => `• ${l.x.p.name} ${Math.ceil(l.line)}+ ${l.stat}${l.il ? ` (${l.il.us})` : ''}`).join('\n')
+      + `\nOdds ${american(dec)} · $10 pays $${(10 * dec).toFixed(2)} · chance ≈ ${chancePct(pz.chance)}\nBuilt with Courtside Edge`);
   });
 }
 
@@ -3010,29 +3064,28 @@ function ckRender() {
   const ok = all.filter(g => !g.error), bad = all.filter(g => g.error);
   const nT = S.pb?.nTeams || 30;
   const legRow = g => {
-    const name = `<b>${esc(g.player.name)}</b> <span class="muted">${esc(g.team?.abbr || g.player.abbr || '')}${g.opp ? ` ${g.game.home ? 'vs' : '@'} ${esc(g.opp.abbr)}` : ''}${g.game && g.game.state === 'pre'
+    const name = `<div class="tk-name"><b>${esc(g.player.name)}</b> <span class="muted">${esc(g.team?.abbr || g.player.abbr || '')}${g.opp ? ` ${g.game.home ? 'vs' : '@'} ${esc(g.opp.abbr)}` : ''}${g.game && g.game.state === 'pre'
       ? ` · ${g.game.day ? g.game.when.toLocaleDateString(undefined, { weekday: 'short' }) + ' ' : ''}${g.game.when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : ''}</span>
-      ${injBadge(g.injury)} ${banMark(g.player.id, g.player.name)}`;
-    if (g.error) return `<div class="pb-leg"><span class="pb-rate r-long">?</span><div class="pb-leg-main">${name}
+      ${injBadge(g.injury)} ${banMark(g.player.id, g.player.name)}</div>`;
+    if (g.error) return `<div class="tk-leg">${avatar(g.player.id, g.player.name)}<div class="tk-main">${name}
       <div class="muted pb-why">Read: “${esc(g.raw.slice(0, 120))}”</div><ul class="ck-flags"><li class="bad">${esc(g.error)}</li>
-      ${g.flags.map(x => `<li class="${x.lvl}">${esc(x.text)}</li>`).join('')}</ul></div></div>`;
+      ${g.flags.map(x => `<li class="${x.lvl}">${esc(x.text)}</li>`).join('')}</ul></div>${ring(NaN)}</div>`;
     const f = STAT_DEFS[g.stat];
-    const last5 = g.games.slice(0, 5).map(x => { const v = f(x); return `<span class="pb-g ${(g.side === 'over' ? v > g.line : v < g.line) ? 'hit' : 'miss'}">${v}</span>`; }).join('');
     const price = g.dec ? `your odds <b>${esc(g.us)}</b>` : g.il ? `<span class="pb-il">Island Luck <b>${esc(g.il.us)}</b></span>` : '<span class="muted">no odds entered</span>';
     const oppNote = (g.stat === 'PTS' || g.stat === 'PRA') && g.oppRank && g.opp
       ? ` · ${esc(g.opp.abbr)} allows the ${g.oppRank <= nT / 2 ? `${ord(g.oppRank)} most` : `${ord(nT + 1 - g.oppRank)} fewest`} points` : '';
-    return `<div class="pb-leg"><span class="pb-rate ${pbClass(g.rating)}">${g.rating}</span><div class="pb-leg-main">${name}
+    return `<div class="tk-leg">${avatar(g.player.id, g.player.name)}<div class="tk-main">${name}
       <div class="pb-line">${g.side === 'over' ? 'Over' : 'Under'} <b>${g.line}</b> ${esc(CK_STAT_NAMES[g.stat])}
         <span class="muted">(${g.side === 'over' ? Math.ceil(g.line) + '+' : 'under ' + g.line})</span> · ${price}</div>
       <div class="muted pb-why">Last 5 ${g.r5.hits}/${g.r5.n} · last 10 ${g.r10.hits}/${g.r10.n} · season ${g.rs.hits}/${g.rs.n} · avg ${fmt1(g.avg)} (last 5: ${fmt1(g.l5avg)})${oppNote}</div>
       <div class="muted pb-why">His stats: ${Math.round(g.pModel * 100)}% (fair odds ${american(1 / g.pModel)})${g.implied ? ` · the odds: ${Math.round(g.implied * 100)}%` : ''}</div>
-      <div class="pb-last">${last5}<span class="muted"> last 5, newest first</span></div>
+      ${spark(g.games, f, g.line, g.side)}
       ${g.flags.length ? `<ul class="ck-flags">${g.flags.map(x => `<li class="${x.lvl}">${esc(x.text)}</li>`).join('')}</ul>` : ''}
       ${g.safer ? `<div class="ck-safer">Safer: <b>${g.side === 'over' ? Math.ceil(g.safer.line) + '+' : 'under ' + g.safer.line} ${esc(CK_STAT_NAMES[g.stat])}</b> (his stats: ${g.safer.rating}%${g.safer.il ? `, Island Luck ${esc(g.safer.il.us)}` : ''})</div>` : ''}
-      </div></div>`;
+      </div>${ring(g.rating)}</div>`;
   };
   if (!ok.length) {
-    view.innerHTML = `<div class="pb-card">${all.map(legRow).join('')}</div>`;
+    view.innerHTML = `<div class="pb-card tk">${all.map(legRow).join('')}</div>`;
     return;
   }
   // The whole parlay.
@@ -3043,8 +3096,7 @@ function ckRender() {
   const bookDec = (total && !bad.length ? total : null) || legsDec, fairDec = 1 / chance;
   const weakest = [...ok].sort((a, b) => a.rating - b.rating).slice(0, Math.min(3, Math.max(1, Math.floor(ok.length / 3))));
   const nBad = ok.filter(g => g.flags.some(x => x.lvl === 'bad')).length;
-  const verdict = bad.length || nBad ? ['bad', `Fix ${bad.length + nBad} leg${bad.length + nBad > 1 ? 's' : ''} first`]
-    : chance >= 0.35 ? ['good', 'Solid'] : chance >= 0.15 ? ['mid', 'Reasonable'] : chance >= 0.05 ? ['warn', 'Longshot'] : ['bad', 'Lottery ticket'];
+  const verdict = bad.length || nBad ? ['bad', `Fix ${bad.length + nBad} leg${bad.length + nBad > 1 ? 's' : ''} first`] : parlayVerdict(chance);
   // Same game / same player legs.
   const notes = [];
   const byGame = {};
@@ -3064,19 +3116,26 @@ function ckRender() {
   })() : total && bad.length ? 'Fix the legs that couldn\'t be graded to compare your total odds with the real chance.'
     : 'Add the odds to each leg, or the total parlay odds above, to see if the payout is worth it.';
   view.innerHTML = `
-    <div class="ck-sum pb-card">
-      <div class="pb-head"><b>Your ${all.length}-leg parlay</b> <span class="ck-verdict ${verdict[0]}">${verdict[1]}</span></div>
-      <div class="pb-sub">Chance all ${ok.length} graded legs hit ≈ <b>${ckPct(chance)}</b>${bad.length ? ` <span class="muted">(${bad.length} leg${bad.length > 1 ? 's' : ''} couldn't be graded)</span>` : ''}</div>
-      <div class="pb-sub">${priceTxt}</div>
-      ${weakest.length && ok.length > 1 ? `<div class="pb-sub">Weakest leg${weakest.length > 1 ? 's' : ''}: ${weakest.map(g => {
-        const without = chance / g.p;
-        return `<b>${esc(g.player.name)}</b> ${g.side === 'over' ? Math.ceil(g.line) + '+' : 'under ' + g.line} ${esc(CK_STAT_NAMES[g.stat])} (${g.rating}; dropping it takes the chance to ${ckPct(without)})`;
-      }).join(' · ')}</div>` : ''}
-      ${notes.map(n => `<div class="pb-warn">${n}</div>`).join('')}
-      ${S.ck.unread ? `<div class="muted pb-sub">Skipped (no player name found): “${esc(S.ck.unread.slice(0, 160))}”</div>` : ''}
-      <button class="btn ghost sm" id="ck-save">🎟️ Save these legs to my slip</button>
+    <div class="ck-sum pb-card tk">
+      <div class="tk-head"><div><div class="tk-kicker">Your parlay · ${all.length} leg${all.length > 1 ? 's' : ''}${bad.length ? ` · ${bad.length} couldn't be graded` : ''}</div>
+        <div class="tk-title">Parlay check</div></div>
+        <span class="ck-verdict ${verdict[0]}">${verdict[1]}</span></div>
+      <div class="tk-stats four">
+        <div><span>Chance all hit</span><b>${ckPct(chance)}</b></div>
+        <div><span>Book odds</span><b>${bookDec ? american(bookDec) : '–'}</b></div>
+        <div><span>$10 pays</span><b>${bookDec ? '$' + (10 * bookDec).toFixed(2) : '–'}</b></div>
+        <div><span>Fair odds</span><b class="${bookDec ? (bookDec >= fairDec ? 'good' : 'bad') : ''}">${american(fairDec)}</b></div></div>
+      <div class="tk-notes">
+        <div>${priceTxt}</div>
+        ${weakest.length && ok.length > 1 ? `<div>Weakest leg${weakest.length > 1 ? 's' : ''}: ${weakest.map(g => {
+          const without = chance / g.p;
+          return `<b>${esc(g.player.name)}</b> ${g.side === 'over' ? Math.ceil(g.line) + '+' : 'under ' + g.line} ${esc(CK_STAT_NAMES[g.stat])} (${g.rating}; dropping it takes the chance to ${ckPct(without)})`;
+        }).join(' · ')}</div>` : ''}
+        ${notes.map(n => `<div class="pb-warn">${n}</div>`).join('')}
+        ${S.ck.unread ? `<div class="muted">Skipped (no player name found): “${esc(S.ck.unread.slice(0, 160))}”</div>` : ''}</div>
+      <div class="tk-actions"><button class="btn ghost sm" id="ck-save">Save to my slip</button><button class="btn ghost sm" id="ck-share">Share</button></div>
     </div>
-    <div class="pb-card">${all.map(legRow).join('')}</div>
+    <div class="pb-card tk">${all.map(legRow).join('')}</div>
     <p class="muted">Rating = his hit rate at that line over the last 5 (25%), last 10 (35%) and season (40%), adjusted for the opponent's defense,
       his minutes and injury status. When a leg has odds, half the rating comes from the chance those odds imply. Unders are rated as the other side of the over.
       Legs are treated as independent, though legs from the same game often aren't. For research, not betting advice. Bet responsibly. 21+.</p>`;
@@ -3084,6 +3143,9 @@ function ckRender() {
     ok.forEach(g => Slip.add({ playerId: g.player.id, name: g.player.name, team: g.team?.abbr || g.player.abbr, stat: g.stat, line: g.line, side: g.side }));
     $('#ck-save').textContent = 'Saved to your slip ✓';
   };
+  $('#ck-share').onclick = () => shareTicket($('#ck-share'), `My ${all.length}-leg parlay check: ${verdict[1]}\n`
+    + ok.map(g => `• ${g.player.name} ${g.side === 'over' ? Math.ceil(g.line) + '+' : 'under ' + g.line} ${CK_STAT_NAMES[g.stat]} (rated ${g.rating})`).join('\n')
+    + `\nChance all hit ≈ ${ckPct(chance)}${bookDec ? ` · odds ${american(bookDec)}` : ''}\nChecked with Courtside Edge`);
 }
 
 function initCheckTab() {
