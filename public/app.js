@@ -50,9 +50,13 @@ const officeNote = (key, value) => { try { localStorage.setItem(`courtside-edge.
 function showTab(name) {
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   $$('.panel').forEach(p => p.classList.toggle('active', p.id === `tab-${name}`));
+  const on = $('.tab.active'), bar = $('.tabs');   // phones: keep the chosen tab visible in the swipeable row
+  if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft += on.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - on.offsetWidth) / 2;
   if (name === 'injuries' && !S.injLoadedAt) S.injLoadP = loadInjuries();
   if (name === 'banned') { renderBanned(); loadPlayerIndex(); }
   if (name === 'picks') initPicksTab();
+  if (name === 'pvt' && S.pvt) renderPvtGames();
+  if (name === 'parlay' && S.pb) renderPbGames();
   if ((name === 'home' || name === 'game') && Date.now() - (S.homeAt || 0) > HOME_REFRESH_MS) loadHome();
   window.scrollTo({ top: 0 });
 }
@@ -192,6 +196,11 @@ const STAT_DEFS = {
 async function loadGamelog(pid) {
   if (S.gamelogs[pid]) return S.gamelogs[pid];
   const d = await getJSON(`${ESPN_WEB}/common/v3/sports/basketball/nba/athletes/${pid}/gamelog`);
+  return (S.gamelogs[pid] = parseGamelog(d));
+}
+
+// One ESPN game log (any season) → games newest first. Skips preseason and games without a stat line.
+function parseGamelog(d) {
   const L = d.labels || [];
   const games = [], seen = new Set();
   for (const st of d.seasonTypes || []) {
@@ -206,6 +215,7 @@ async function loadGamelog(pid) {
       const [fgm, fga] = mk(v.FG), [tpm, tpa] = mk(v['3PT']), [ftm, fta] = mk(v.FT);
       games.push({
         id: ev.eventId, date: new Date(meta.gameDate), opp: meta.opponent?.abbreviation, oppLogo: meta.opponent?.logo,
+        oppId: String(meta.opponent?.id ?? ''), team: meta.team?.abbreviation || '',
         atVs: meta.atVs, result: meta.gameResult, score: meta.score, note: meta.eventNote || '', season: st.displayName,
         min: +v.MIN || 0, pts: +v.PTS || 0, reb: +v.REB || 0, ast: +v.AST || 0, stl: +v.STL || 0, blk: +v.BLK || 0,
         to: +v.TO || 0, pf: +v.PF || 0, fgm, fga, tpm, tpa, ftm, fta,
@@ -213,7 +223,6 @@ async function loadGamelog(pid) {
     }
   }
   games.sort((a, b) => b.date - a.date);
-  S.gamelogs[pid] = games;
   return games;
 }
 
@@ -1443,6 +1452,7 @@ async function openGame(evId) {
           <div><b>${esc(H.name)}</b><span class="muted">${esc(home.records?.[0]?.summary || '')} · Home</span></div><img src="${H.logo}" alt=""></div>
       </div>
       <button class="btn ghost" id="gp-h2h">Past meetings (Head-to-Head) →</button>
+      <button class="btn ghost" id="gp-pvt">Players vs this opponent, past seasons →</button>
     </div>
     <h3 class="section-title">Team ratings &amp; defense by position</h3>
     <div id="gp-ratings">${loading('Working out both teams\' ratings from this season\'s box scores…')}</div>
@@ -1454,6 +1464,7 @@ async function openGame(evId) {
     <div class="gp-rosters" id="gp-rosters"></div>`;
   view.scrollIntoView({ behavior: 'smooth', block: 'start' });
   $('#gp-h2h').onclick = () => { $('#h2h-a').value = A.id; $('#h2h-b').value = H.id; showTab('h2h'); $('#h2h-go').click(); };
+  $('#gp-pvt').onclick = () => pvtPick(A.id, H.id);
 
   let ra, rh;
   try { [ra, rh] = await Promise.all([loadRoster(A.id), loadRoster(H.id)]); }
@@ -2155,6 +2166,462 @@ function showSharedBanned() {
   return true;
 }
 
+// ---------------------------------------------------------------- PLAYER VS TEAM tab (Kobe + Bird)
+// How every player on both current rosters has done against tonight's opponent, this season and past seasons,
+// from each player's own ESPN game logs (so games with a former team count too).
+const PVT_STATS = ['PTS', 'REB', 'AST', '3PM', 'PRA', 'STL', 'BLK', 'MIN'];
+const PVT_TREND = [['PTS', 'points'], ['REB', 'rebounds'], ['AST', 'assists'], ['3PM', 'threes'], ['MIN', 'minutes']];
+const seasonEnd = () => { const n = new Date(); return n.getMonth() >= 8 ? n.getFullYear() + 1 : n.getFullYear(); };   // ESPN names a season by its end year
+const seasonKey = g => String(g.season || '').slice(0, 7);   // "2025-26"
+const pastLogs = {};
+
+async function loadSeasonLog(pid, yr) {
+  if (yr === seasonEnd()) return loadGamelog(pid);
+  const k = `${pid}:${yr}`;
+  if (!pastLogs[k]) pastLogs[k] = getJSON(`${ESPN_WEB}/common/v3/sports/basketball/nba/athletes/${pid}/gamelog?season=${yr}`)
+    .then(parseGamelog).catch(() => []);   // rookies / players who didn't play that season
+  return pastLogs[k];
+}
+
+// All of a player's games in the chosen seasons, newest first.
+async function playerWindow(pid, nSeasons) {
+  const yrs = Array.from({ length: nSeasons }, (_, i) => seasonEnd() - i);
+  const logs = await Promise.all(yrs.map(y => loadSeasonLog(pid, y).catch(() => [])));
+  const seen = new Set();
+  // Finished games only (a game in progress has no W/L yet and partial stats).
+  return logs.flat().filter(g => g.min > 0 && /^[WL]$/.test(g.result || '') && !seen.has(g.id) && seen.add(g.id))
+    .sort((a, b) => b.date - a.date);
+}
+
+// vs = games against the opponent. "Usual" = his average in the same season as each of those games, so a
+// player whose role grew isn't judged on old numbers.
+function pvtProfile(games, oppId) {
+  const vs = games.filter(g => g.oppId === oppId);
+  const bySeason = {};
+  games.forEach(g => (bySeason[seasonKey(g)] ||= []).push(g));
+  const usual = f => vs.length ? avg(vs, g => avg(bySeason[seasonKey(g)], f)) : NaN;
+  const pctOf = (list, m, a) => { const A = list.reduce((s, g) => s + a(g), 0); return A ? list.reduce((s, g) => s + m(g), 0) / A * 100 : NaN; };
+  const fgVs = pctOf(vs, g => g.fgm, g => g.fga);
+  const fgUsual = vs.length ? avg(vs, g => pctOf(bySeason[seasonKey(g)], x => x.fgm, x => x.fga)) : NaN;
+  return { vs, usual, fgVs, fgUsual, total: games.length };
+}
+
+const pvtDiff = (v, u) => (Number.isFinite(v) && Number.isFinite(u) && u > 0 ? (v - u) / u * 100 : NaN);
+
+// Plain-English tendencies for one player against this opponent.
+function pvtTendencies(pr, oppAbbr) {
+  const out = [], n = pr.vs.length;
+  if (!n) return out;
+  for (const [k, word] of PVT_TREND) {
+    const f = STAT_DEFS[k], v = avg(pr.vs, f), u = pr.usual(f), d = pvtDiff(v, u);
+    const minGap = { PTS: 2, REB: 1, AST: 1, '3PM': 0.5, MIN: 2.5 }[k];
+    if (!Number.isFinite(d) || Math.abs(d) < 12 || Math.abs(v - u) < minGap) continue;
+    out.push(`${d > 0 ? 'More' : 'Fewer'} ${word} vs ${oppAbbr}: <b>${fmt1(v)}</b> vs his usual ${fmt1(u)} (${d > 0 ? '+' : ''}${d.toFixed(0)}%)`);
+  }
+  if (Number.isFinite(pr.fgVs) && Number.isFinite(pr.fgUsual) && Math.abs(pr.fgVs - pr.fgUsual) >= 5)
+    out.push(`Shoots ${pr.fgVs > pr.fgUsual ? 'better' : 'worse'} vs ${oppAbbr}: <b>${pr.fgVs.toFixed(1)}%</b> FG vs ${pr.fgUsual.toFixed(1)}% usually`);
+  const f = STAT_DEFS[S.pvt.stat];
+  const home = pr.vs.filter(g => g.atVs === 'vs'), away = pr.vs.filter(g => g.atVs === '@');
+  if (home.length && away.length) {
+    const h = avg(home, f), a = avg(away, f);
+    if (Math.abs(h - a) >= Math.max(1, 0.15 * Math.max(h, a)))
+      out.push(`${S.pvt.stat} at home vs ${oppAbbr}: <b>${fmt1(h)}</b> (${home.length} g) · away: <b>${fmt1(a)}</b> (${away.length} g)`);
+  }
+  const wins = pr.vs.filter(g => g.result === 'W').length;
+  out.push(`His team went ${wins}-${n - wins} in these games`);
+  if (n < 3) out.push(`Only ${n} game${n > 1 ? 's' : ''}: a small sample, so weigh it lightly`);
+  return out;
+}
+
+async function runPvt() {
+  const { a, b } = S.pvt;
+  const view = $('#pvt-view');
+  if (!a || !b || a === b) { view.innerHTML = '<p class="empty">Pick two different teams, or tap one of today\'s games.</p>'; return; }
+  const run = (S.pvt.run = (S.pvt.run || 0) + 1);
+  const A = S.teamById[a], B = S.teamById[b];
+  view.innerHTML = loading(`Loading both rosters…`);
+  try {
+    const [ra, rb] = await Promise.all([loadRoster(a), loadRoster(b)]);
+    const all = [...ra.players.map(p => [p, b]), ...rb.players.map(p => [p, a])];
+    let done = 0;
+    const prog = () => { if (run === S.pvt.run) view.innerHTML = loading(`Reading ${all.length} players' game logs (${S.pvt.seasons} season${S.pvt.seasons > 1 ? 's' : ''}): ${done} of ${all.length}…`); };
+    prog();
+    const data = {};
+    await pool(all, 6, async ([p, opp]) => {
+      data[p.id] = pvtProfile(await playerWindow(p.id, S.pvt.seasons), opp);
+      done++; prog();
+    });
+    if (run !== S.pvt.run) return;
+    S.pvt.data = { a, b, ra, rb, data };
+    officeNote('pvt', { a: A.abbr, b: B.abbr, seasons: S.pvt.seasons });
+    renderPvt();
+  } catch (e) { if (run === S.pvt.run) view.innerHTML = errBox(e); }
+}
+
+function renderPvt() {
+  const D = S.pvt.data;
+  if (!D) return;
+  const { a, b, ra, rb, data } = D;
+  const A = S.teamById[a], B = S.teamById[b];
+  const k = S.pvt.stat, f = STAT_DEFS[k];
+  const yrs = S.pvt.seasons, first = seasonEnd() - yrs;
+  const span = yrs === 1 ? 'this season' : `${first}-${String(first + 1).slice(2)} to now`;
+
+  const rows = (roster, opp) => roster.players.map(p => ({ p, pr: data[p.id] })).filter(x => x.pr);
+  const standouts = [...rows(ra, B).map(x => ({ ...x, opp: B, team: A })), ...rows(rb, A).map(x => ({ ...x, opp: A, team: B }))]
+    .filter(x => x.pr.vs.length >= 3)
+    .map(x => { const v = avg(x.pr.vs, f), u = x.pr.usual(f); return { ...x, v, u, d: pvtDiff(v, u) }; })
+    .filter(x => Number.isFinite(x.d) && Math.abs(x.d) >= 12 && Math.abs(x.v - x.u) >= ({ PTS: 2, PRA: 3, MIN: 2.5 }[k] ?? 0.6))
+    .sort((x, y) => Math.abs(y.d) - Math.abs(x.d)).slice(0, 8);
+
+  const card = x => `<button class="pvt-card ${x.d > 0 ? 'up' : 'down'}" data-pvt-open="${x.p.id}">
+      <img src="${x.p.headshot}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+      <div><b>${esc(x.p.name)}</b> <span class="muted">${esc(x.team.abbr)} · ${esc(x.p.pos || '')}</span>
+        <div class="pvt-big">${fmt1(x.v)} ${esc(k)} <span class="muted">vs ${esc(x.opp.abbr)}</span></div>
+        <div class="muted">usually ${fmt1(x.u)} · <span class="${x.d > 0 ? 'good' : 'bad'}">${x.d > 0 ? '+' : ''}${x.d.toFixed(0)}%</span> · ${x.pr.vs.length} games</div></div></button>`;
+
+  const table = (team, roster, opp) => {
+    const list = rows(roster, opp);
+    const played = list.filter(x => x.pr.vs.length).map(x => ({ ...x, v: avg(x.pr.vs, f), u: x.pr.usual(f) }))
+      .sort((x, y) => y.v - x.v);
+    const never = list.filter(x => !x.pr.vs.length);
+    const body = played.map(({ p, pr, v, u }) => {
+      const d = pvtDiff(v, u), open = S.pvt.open === p.id;
+      const cls = !Number.isFinite(d) ? '' : d >= 12 ? 'good' : d <= -12 ? 'bad' : '';
+      const other = pr.vs.filter(g => g.team && g.team !== team.abbr);
+      const otherTxt = other.length ? `<div class="muted pvt-with">${other.length} with ${[...new Set(other.map(g => g.team))].map(esc).join(', ')}</div>` : '';
+      const chips = pr.vs.slice(0, 8).map(g => `<span class="pvt-g" title="${esc(fmtDate(g.date))} ${esc(g.atVs)} ${esc(opp.abbr)}">${f(g)}</span>`).join('');
+      const detail = open ? `<tr class="pvt-detail"><td colspan="7">
+          <ul class="pvt-tend">${pvtTendencies(pr, opp.abbr).map(t => `<li>${t}</li>`).join('')}</ul>
+          <div class="table-wrap"><table class="pvt-games"><thead><tr><th class="l">Date</th><th class="l">Game</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th><th>FG</th><th>3PT</th><th>STL</th><th>BLK</th><th>TO</th></tr></thead><tbody>
+          ${pr.vs.map(g => `<tr><td class="l">${esc(g.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }))}
+              <span class="muted">${esc(seasonKey(g))}${/post/i.test(g.season) ? ' playoffs' : ''}</span></td>
+            <td class="l">${g.team && g.team !== team.abbr ? `<span class="muted">(${esc(g.team)})</span> ` : ''}${esc(g.atVs)} ${esc(opp.abbr)}
+              <span class="${g.result === 'W' ? 'good' : 'bad'}">${esc(g.result || '')}</span> <span class="muted">${esc(g.score || '')}</span></td>
+            <td>${g.min}</td><td><b>${g.pts}</b></td><td>${g.reb}</td><td>${g.ast}</td><td>${g.tpm}</td>
+            <td>${g.fgm}-${g.fga}</td><td>${g.tpm}-${g.tpa}</td><td>${g.stl}</td><td>${g.blk}</td><td>${g.to}</td></tr>`).join('')}
+          </tbody></table></div>
+          <button class="btn ghost sm" data-pvt-player="${p.id}" data-team="${team.id}">Open his Player Form →</button></td></tr>` : '';
+      return `<tr class="pvt-row ${open ? 'open' : ''}" data-pvt-open="${p.id}">
+          <td class="l">${starterMark(p)}${esc(p.name)} ${banMark(p.id, p.name)} <span class="muted">${esc(p.pos || '')}</span> ${injBadge(p.injury)}${otherTxt}</td>
+          <td>${pr.vs.length}</td><td><b>${fmt1(v)}</b></td><td>${fmt1(u)}</td>
+          <td class="${cls}">${Number.isFinite(d) ? `${d > 0 ? '+' : ''}${d.toFixed(0)}%` : '–'}</td>
+          <td class="pvt-chips">${chips}</td><td class="pvt-arrow">${open ? '▲' : '▼'}</td></tr>${detail}`;
+    }).join('');
+    return `<h3 class="section-title"><img class="pvt-logo" src="${team.logo}" alt=""> ${esc(team.name)} players vs the ${esc(opp.name)}</h3>
+      ${played.length ? `<div class="table-wrap"><table class="pvt-table"><thead><tr><th class="l">Player</th><th>Games</th><th>${esc(k)} vs ${esc(opp.abbr)}</th>
+        <th>Usual</th><th>Diff</th><th class="l">Each game (newest first)</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`
+        : `<p class="empty">No ${esc(team.abbr)} player has faced ${esc(opp.abbr)} in these seasons.</p>`}
+      ${never.length ? `<p class="muted">No games vs ${esc(opp.abbr)} ${esc(span)}: ${never.map(x => esc(x.p.name)).join(', ')}</p>` : ''}`;
+  };
+
+  $('#pvt-view').innerHTML = `
+    <div class="controls"><div class="chips" id="pvt-stat">${PVT_STATS.map(s => `<button class="chip ${s === k ? 'on' : ''}" data-k="${s}">${s}</button>`).join('')}</div></div>
+    <h3 class="section-title">What stands out · ${esc(k)}, ${esc(span)}</h3>
+    ${standouts.length ? `<div class="pvt-cards">${standouts.map(card).join('')}</div>`
+      : '<p class="muted">Nobody with 3+ games is far from his usual numbers in this stat. Try another stat or more seasons.</p>'}
+    ${table(A, ra, B)}${table(B, rb, A)}
+    <p class="muted">Games from each player's ESPN game log, ${esc(span)}, regular season and playoffs, including games with a former team (shown in brackets).
+      "Usual" is his average in the same seasons as those games, so a bigger role this year doesn't skew it. Green / red = 12%+ above / below usual.
+      Tap a player for every game and his tendencies. Past results don't guarantee future performance.</p>`;
+  $$('#pvt-stat .chip').forEach(c => c.onclick = () => { S.pvt.stat = c.dataset.k; renderPvt(); });
+  $$('#pvt-view [data-pvt-open]').forEach(r => r.onclick = () => {
+    const id = r.dataset.pvtOpen;
+    S.pvt.open = S.pvt.open === id ? null : id;
+    renderPvt();
+    if (S.pvt.open) $(`#pvt-view tr[data-pvt-open="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+  });
+  $$('#pvt-view [data-pvt-player]').forEach(x => x.onclick = ev => { ev.stopPropagation(); openPlayer(x.dataset.team, x.dataset.pvtPlayer); });
+}
+
+async function renderPvtGames() {
+  const box = $('#pvt-games');
+  if (!S.games) { try { S.games = (await getJSON(`${ESPN}/scoreboard`)).events || []; } catch { S.games = []; } }
+  const games = S.games || [];
+  box.innerHTML = games.length ? `<span class="muted">Today:</span> ${games.map(ev => {
+    const c = ev.competitions[0], aw = c.competitors.find(x => x.homeAway === 'away'), hm = c.competitors.find(x => x.homeAway === 'home');
+    const on = S.pvt.a === String(aw.team.id) && S.pvt.b === String(hm.team.id);
+    return `<button class="chip ${on ? 'on' : ''}" data-a="${aw.team.id}" data-b="${hm.team.id}">${esc(aw.team.abbreviation)} @ ${esc(hm.team.abbreviation)}</button>`;
+  }).join('')}` : '<span class="muted">No games today. Pick any two teams.</span>';
+  $$('#pvt-games .chip').forEach(c => c.onclick = () => pvtPick(c.dataset.a, c.dataset.b));
+}
+
+function pvtPick(a, b) {
+  S.pvt.a = String(a); S.pvt.b = String(b); S.pvt.open = null;
+  $('#pvt-a').value = a; $('#pvt-b').value = b;
+  showTab('pvt');   // also redraws today's game chips
+  runPvt();
+}
+
+function initPvtTab() {
+  S.pvt = { a: '', b: '', seasons: 2, stat: 'PTS', open: null };
+  $('#pvt-a').innerHTML = `<option value="">Select a team</option>${teamOptions()}`;
+  $('#pvt-b').innerHTML = `<option value="">Select a team</option>${teamOptions()}`;
+  $('#pvt-go').onclick = () => pvtPick($('#pvt-a').value, $('#pvt-b').value);
+  $$('#pvt-seasons button').forEach(btn => btn.onclick = () => {
+    S.pvt.seasons = +btn.dataset.n;
+    $$('#pvt-seasons button').forEach(x => x.classList.toggle('on', x === btn));
+    if (S.pvt.a && S.pvt.b) runPvt();
+  });
+}
+
+// ---------------------------------------------------------------- PARLAY BUILDER tab (Jordan + Kobe)
+// Builds parlays from tonight's slate at the rating the user picks. A leg's rating (0-97) is its estimated chance of hitting,
+// from his last 5, last 10 and season hit rates at that line (with the opponent's points allowed folded in for PTS / PRA).
+// For each player and stat it takes the HIGHEST line that still meets the rating: high rating = safe lines and short odds,
+// low rating = big lines, long odds, slim chance.
+const PB_CATS = { PTS: ['PTS'], REB: ['REB'], AST: ['AST'], PRA: ['PRA'], MIX: ['PTS', 'REB', 'AST', 'PRA', '3PM'] };
+const PB_CAT_NAMES = { PTS: 'Points', REB: 'Rebounds', AST: 'Assists', PRA: 'PRA', MIX: 'Mix' };
+const PB_MIN_LINE = { PTS: 9.5, REB: 2.5, AST: 1.5, PRA: 14.5, '3PM': 0.5 };   // nothing smaller than this is a real prop
+const PB_MIN_SHARE = 0.45;   // books rarely offer alt lines below ~45% of a player's average
+const PB_MIN_SHARE_LIGHT = 0.35;
+const PB_N_PARLAYS = 5;
+const PB_MAX_LEGS = 16;
+const american = dec => dec >= 2 ? `+${Math.round((dec - 1) * 100)}` : `${Math.round(-100 / (dec - 1))}`;
+const pbLabel = r => r >= 85 ? 'Safest: high chance, short odds' : r >= 70 ? 'Solid: good chance, fair odds'
+  : r >= 55 ? 'Coin-flip-ish: bigger payouts' : r >= 40 ? 'Risky: long odds' : 'Longshot: huge odds, slim chance';
+const pbClass = r => r >= 85 ? 'r-hi' : r >= 70 ? 'r-mid' : r >= 55 ? 'r-lo' : 'r-long';
+
+function pbRate(games, f, line, factor) {
+  const hits = games.filter(g => f(g) * factor > line).length;
+  return { hits, n: games.length, p: (hits + 0.5) / (games.length + 1) };   // never 0% or 100% on a small sample
+}
+
+// Every line we could offer for one player + stat, with its rating.
+function pbLines(pl, stat, games, factor) {
+  const f = STAT_DEFS[stat];
+  const season = games, l10 = games.slice(0, 10), l5 = games.slice(0, 5);
+  const top = Math.max(...l10.map(f), ...season.map(f)) * factor;
+  const seasonAvg = avg(season, f), l5min = avg(l5, g => g.min), smin = avg(season, g => g.min);
+  const out = [];
+  // Light days (1-3 games) allow somewhat lower alt lines so one game can still fill a big parlay at a high rating.
+  const start = Math.max(PB_MIN_LINE[stat], Math.floor(seasonAvg * (S.pb.light ? PB_MIN_SHARE_LIGHT : PB_MIN_SHARE)) + 0.5);
+  for (let line = start; line < top; line += 1) {
+    // Shown hit counts are his real games; the rating uses the same games adjusted for tonight's opponent.
+    const r5 = pbRate(l5, f, line, 1), r10 = pbRate(l10, f, line, 1), rs = pbRate(season, f, line, 1);
+    let p = 0.25 * pbRate(l5, f, line, factor).p + 0.35 * pbRate(l10, f, line, factor).p + 0.4 * pbRate(season, f, line, factor).p;
+    if (l5min < 0.85 * smin) p -= 0.05;          // minutes dropping lately
+    if (pl.risk) p *= 0.88;                       // listed day-to-day / questionable
+    const rating = Math.max(1, Math.min(97, Math.round(p * 100)));
+    out.push({ line, rating, p: rating / 100, r5, r10, rs, seasonAvg, l5avg: avg(l5, f) });
+  }
+  return out;
+}
+
+async function pbLoad() {
+  const view = $('#pb-view');
+  if (!S.pb.slate) await renderPbGames();
+  const games = (S.pb.slate || []).filter(ev => S.pb.games.has(String(ev.id)));
+  if (!games.length) { view.innerHTML = '<p class="empty">Pick at least one game.</p>'; return; }
+  const run = (S.pb.run = (S.pb.run || 0) + 1);
+  view.innerHTML = loading('Loading rosters and team defenses…');
+  try {
+    const teams = games.flatMap(ev => {
+      const c = ev.competitions[0], aw = c.competitors.find(x => x.homeAway === 'away'), hm = c.competitors.find(x => x.homeAway === 'home');
+      return [{ id: String(aw.team.id), opp: String(hm.team.id), home: false, ev }, { id: String(hm.team.id), opp: String(aw.team.id), home: true, ev }];
+    });
+    const [league] = await Promise.all([loadLeague().catch(() => null), pool(teams, 4, t => loadRoster(t.id))]);
+    // Each team's rotation: up to 9 healthy players, starters first (11, down to 15 min a game, on a light day of 1-3 games).
+    const light = (S.pb.light = games.length <= 3);
+    const players = teams.flatMap(t => (S.rosters[t.id]?.players || [])
+      .filter(p => !/^(out|doubt)/i.test(p.injury || '')).slice(0, light ? 11 : 9)
+      .map(p => ({ ...p, t, risk: /quest|day/i.test(p.injury || '') })));
+    let done = 0;
+    const prog = () => { if (run === S.pb.run) view.innerHTML = loading(`Reading ${players.length} players' game logs: ${done} of ${players.length}…`); };
+    prog();
+    await pool(players, 6, async p => { await loadGamelog(p.id); done++; prog(); });
+    if (run !== S.pb.run) return;
+    const now = Date.now();
+    const pool2 = [];
+    for (const p of players) {
+      const g = (S.gamelogs[p.id] || []).filter(x => x.min > 0 && /^[WL]$/.test(x.result || '') && /regular/i.test(x.season));
+      if (g.length < 5 || now - g[0].date > 12 * 864e5 || avg(g.slice(0, 10), x => x.min) < (light ? 15 : 18)) continue;   // rotation players who are playing
+      const o = league?.teams?.[p.t.opp], lg = league?.lg;
+      const ratio = o?.paPg && lg?.paPg ? o.paPg / lg.paPg : 1;
+      const factors = { PTS: 1 + (ratio - 1) * 0.5, PRA: 1 + (ratio - 1) * 0.35, REB: 1, AST: 1, '3PM': 1 };
+      const lines = {};
+      for (const st of PB_CATS.MIX) lines[st] = pbLines(p, st, g, factors[st]);
+      pool2.push({ p, games: g, lines, factors, opp: S.teamById[p.t.opp], team: S.teamById[p.t.id], oppRank: o?.paPg ? Object.values(league.teams).filter(x => x.paPg > o.paPg).length + 1 : null, ev: p.t.ev });
+    }
+    S.pb.data = pool2;
+    S.pb.nTeams = league ? Object.values(league.teams).filter(x => x.paPg).length : 30;
+    officeNote('parlay', { players: pool2.length, games: games.length });
+    renderPb();
+  } catch (e) { if (run === S.pb.run) view.innerHTML = errBox(e); }
+}
+
+// Highest line per player + stat that meets the rating, then greedily fill parlays: one leg per player,
+// at most 2 legs from the same game, no player in two parlays.
+function pbBuild(cat, minRating, nLegs) {
+  const legs = [];
+  for (const x of S.pb.data || []) for (const st of PB_CATS[cat]) {
+    const ok = x.lines[st].filter(l => l.rating >= minRating);
+    if (!ok.length) continue;
+    const best = ok[ok.length - 1];   // highest line still at or above the rating
+    // Prefer legs close to the chosen rating (not far safer than asked) and lines high vs his average (better payout).
+    legs.push({ ...best, x, stat: st, value: 15 * Math.min(1.6, best.line / Math.max(1, best.seasonAvg)) - 0.6 * (best.rating - minRating) });
+  }
+  legs.sort((a, b) => b.value - a.value);
+  // Spread legs across games; with few games picked (e.g. a one-game night) allow same-game parlays.
+  const nGames = new Set((S.pb.data || []).map(x => x.ev.id)).size || 1;
+  const perGameCap = Math.max(2, Math.ceil(nLegs / nGames));
+  // A player can carry more than one leg in different stats (books allow it in same-game parlays),
+  // but never PRA together with his own PTS / REB / AST, which PRA already contains.
+  const clash = (a, b) => a.x.p.id === b.x.p.id && (a.stat === b.stat || a.stat === 'PRA' || b.stat === 'PRA');
+  const key = l => `${l.x.p.id}:${l.stat}`;
+  const tryBuild = (list, n) => {
+    const used = new Set(), out = [];
+    for (let k = 0; k < PB_N_PARLAYS; k++) {
+      const pick = [], perGame = {};
+      // Pass 1: one leg per player. Pass 2 (only if still short): another stat for players already in.
+      for (const pass of [1, 2]) for (const l of list) {
+        if (pick.length === n) break;
+        if (used.has(key(l)) || (perGame[l.x.ev.id] || 0) >= perGameCap) continue;
+        if (pass === 1 ? pick.some(q => q.x.p.id === l.x.p.id) : pick.some(q => clash(q, l))) continue;
+        pick.push(l); perGame[l.x.ev.id] = (perGame[l.x.ev.id] || 0) + 1;
+      }
+      if (pick.length < n) break;
+      pick.forEach(l => used.add(key(l)));
+      out.push({ legs: pick, chance: pick.reduce((s, l) => s * l.p, 1), dec: pick.reduce((s, l) => s * (1 / l.p), 1) });
+    }
+    return out;
+  };
+  // Mix can also go without PRA, so a player carries separate PTS / REB / AST / 3PM legs (more legs from one game).
+  const noPra = legs.filter(l => l.stat !== 'PRA');
+  const build = n => { const a = tryBuild(legs, n); return a.length || cat !== 'MIX' ? a : tryBuild(noPra, n); };
+  // Not enough for the size asked: step down to the biggest parlay this rating allows instead of showing nothing.
+  const asked = nLegs;
+  let parlays = build(nLegs);
+  while (!parlays.length && nLegs > 2) parlays = build(--nLegs);
+  const maxLegs = parlays.length ? nLegs : 0;
+  return { parlays, nCandidates: legs.length, maxLegs, shrunk: nLegs < asked ? nLegs : 0 };
+}
+
+function renderPb() {
+  const view = $('#pb-view');
+  if (!S.pb.data) return;
+  const { cat, rating, legs: nLegs } = S.pb;
+  const { parlays, nCandidates, maxLegs, shrunk } = pbBuild(cat, rating, nLegs);
+  const dayName = S.pb.days?.[S.pb.day]?.label === 'Today' ? 'tonight' : `on ${S.pb.days?.[S.pb.day]?.long || 'that day'}`;
+  S.pb.built = parlays;
+  const legRow = l => {
+    const x = l.x, f = STAT_DEFS[l.stat];
+    const last5 = x.games.slice(0, 5).map(g => { const v = f(g); return `<span class="pb-g ${v > l.line ? 'hit' : 'miss'}">${v}</span>`; }).join('');
+    const nT = S.pb.nTeams || 30;
+    const oppNote = (l.stat === 'PTS' || l.stat === 'PRA') && x.oppRank
+      ? `· <span class="muted">${esc(x.opp.abbr)} allows the ${x.oppRank <= nT / 2 ? `${ord(x.oppRank)} most` : `${ord(nT + 1 - x.oppRank)} fewest`} points</span>` : '';
+    return `<div class="pb-leg">
+      <span class="pb-rate ${pbClass(l.rating)}">${l.rating}</span>
+      <div class="pb-leg-main"><b>${esc(x.p.name)}</b> <span class="muted">${esc(x.team.abbr)} ${x.p.t.home ? 'vs' : '@'} ${esc(x.opp.abbr)} · ${esc(x.p.pos || '')}</span>
+        ${x.p.risk ? injBadge(x.p.injury) : ''} ${banMark(x.p.id, x.p.name)}
+        <div class="pb-line">Over <b>${l.line}</b> ${esc(l.stat)} <span class="muted">(${Math.ceil(l.line)}+)</span> · est. ${american(1 / l.p)}</div>
+        <div class="muted pb-why">Last 5 ${l.r5.hits}/${l.r5.n} · last 10 ${l.r10.hits}/${l.r10.n} · season ${l.rs.hits}/${l.rs.n} · avg ${fmt1(l.seasonAvg)} (last 5: ${fmt1(l.l5avg)}) ${oppNote}</div>
+        <div class="pb-last">${last5}<span class="muted"> last 5, newest first</span></div></div></div>`;
+  };
+  const card = (pz, i) => {
+    const lo = Math.min(...pz.legs.map(l => l.rating));
+    return `<div class="pb-card">
+      <div class="pb-head"><b>Parlay ${i + 1}</b> · ${pz.legs.length} legs · ${esc(PB_CAT_NAMES[cat])}
+        <span class="pb-odds">≈ ${american(pz.dec)}</span></div>
+      <div class="muted pb-sub">Chance all ${pz.legs.length} hit ≈ <b>${pz.chance >= 0.1 ? (pz.chance * 100).toFixed(0) + '%' : pz.chance >= 0.001 ? (pz.chance * 100).toFixed(1) + '%' : 'under 0.1%'}</b> · $10 pays ≈ $${(10 * pz.dec).toFixed(2)} (fair odds) · weakest leg ${lo}</div>
+      ${pz.legs.map(legRow).join('')}
+      <button class="btn ghost sm" data-pb-slip="${i}">🎟️ Add all ${pz.legs.length} legs to my slip</button></div>`;
+  };
+  view.innerHTML = parlays.length ? `
+    ${shrunk ? `<div class="pb-warn">You asked for ${nLegs} legs, but only <b>${shrunk} legs</b> rated ${rating}+ fit in one parlay with these games, so these are ${shrunk}-leg parlays.
+      For more legs: add games, pick another day, or lower the rating.</div>` : ''}
+    <p class="muted">${nCandidates} legs rated ${rating}+ ${dayName} from ${S.pb.data.length} rotation players. Showing ${parlays.length} parlay${parlays.length > 1 ? 's' : ''}, no leg used twice.</p>
+    <div class="pb-cards">${parlays.map(card).join('')}</div>
+    <p class="muted">Rating = estimated chance the leg hits: his hit rate at that line over the last 5 (25%), last 10 (35%) and season (40%),
+      adjusted for how many points the opponent allows (PTS and PRA), minus a little if his minutes are dropping or he's day-to-day.
+      Capped at 97: nothing is a lock. Odds shown are <b>fair odds</b> from that chance, with no sportsbook margin, so your book will pay less. Check real prices
+      in the Odds Calculator. Legs are treated as independent; legs from the same game often aren't, and books price same-game parlays differently. For research, not betting advice. Bet responsibly. 21+.</p>`
+    : `<p class="empty">Not enough legs rated ${rating}+ for a ${nLegs}-leg ${esc(PB_CAT_NAMES[cat])} parlay with these games.
+        Only ${nCandidates} leg${nCandidates === 1 ? '' : 's'} qualified.
+        Try a lower rating, fewer legs${cat === 'MIX' ? ' or more games' : ', more games, or Mix'}.</p>`;
+  $$('#pb-view [data-pb-slip]').forEach(b => b.onclick = () => {
+    S.pb.built[+b.dataset.pbSlip].legs.forEach(l => Slip.add({ playerId: l.x.p.id, name: l.x.p.name, team: l.x.team.abbr, stat: l.stat, line: l.line, side: 'over' }));
+    b.textContent = 'Added to your slip ✓';
+  });
+}
+
+// Today and the next two days by the NBA's clock (US Eastern). ESPN's default scoreboard keeps showing last night's
+// games until late morning, so each day is asked for by date.
+function pbDays() {
+  const base = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
+  return [0, 1, 2].map(i => {
+    const d = new Date(base); d.setDate(d.getDate() + i);
+    const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    return { ymd, label: i === 0 ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'short' }),
+      long: d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }) };
+  });
+}
+
+function pbPickDay(i) {
+  S.pb.day = i;
+  S.pb.slate = S.pb.days[i].games;
+  S.pb.games = new Set(S.pb.slate.filter(ev => ev.competitions[0].status?.type?.state !== 'post').map(ev => String(ev.id)));
+  if (!S.pb.games.size) S.pb.games = new Set(S.pb.slate.map(ev => String(ev.id)));
+  if (S.pb.data) { S.pb.data = null; $('#pb-view').innerHTML = `<p class="empty">Tap Build parlays for ${esc(S.pb.days[i].long)}.</p>`; }
+}
+
+async function renderPbGames() {
+  const box = $('#pb-games');
+  if (!S.pb.days) {
+    box.innerHTML = '<span class="muted">Loading the schedule…</span>';
+    const days = pbDays();
+    await Promise.all(days.map(async d => { try { d.games = (await getJSON(`${ESPN}/scoreboard?dates=${d.ymd}`)).events || []; } catch { d.games = []; } }));
+    S.pb.days = days;
+    // Default: the first day that still has games to play (today, unless today's are all over or there are none).
+    const i = days.findIndex(d => d.games.some(ev => ev.competitions[0].status?.type?.state !== 'post'));
+    pbPickDay(i < 0 ? 0 : i);
+  }
+  const games = S.pb.slate;
+  const allOn = games.length && games.every(ev => S.pb.games.has(String(ev.id)));
+  const dayChips = `<div class="pb-days"><span class="muted">Day:</span> ${S.pb.days.map((d, i) =>
+    `<button class="chip ${i === S.pb.day ? 'on' : ''}" data-day="${i}">${esc(d.label)} <span class="muted">· ${d.games.length} game${d.games.length === 1 ? '' : 's'}</span></button>`).join('')}</div>`
+    + (() => {   // a light day: point to the next full slate
+      const cur = S.pb.days[S.pb.day], next = S.pb.days.find((d, i) => i > S.pb.day && d.games.length > cur.games.length + 2);
+      return cur.games.length <= 2 && next ? `<div class="muted pb-note">Only ${cur.games.length || 'no'} NBA game${cur.games.length === 1 ? '' : 's'} on ${esc(cur.long)}.
+        Tap <b>${esc(next.label)}</b> for ${next.games.length} games and many more legs.</div>` : '';
+    })();
+  box.innerHTML = dayChips + (games.length ? `<span class="muted">Games:</span> ${games.map(ev => {
+    const c = ev.competitions[0], aw = c.competitors.find(x => x.homeAway === 'away'), hm = c.competitors.find(x => x.homeAway === 'home');
+    const st = c.status?.type?.state;
+    return `<button class="chip ${S.pb.games.has(String(ev.id)) ? 'on' : ''}" data-ev="${ev.id}">${esc(aw.team.abbreviation)} @ ${esc(hm.team.abbreviation)}${st === 'in' ? ' · live' : st === 'post' ? ' · final' : ''}</button>`;
+  }).join('')} <button class="chip" id="pb-all">${allOn ? 'Clear all' : 'Select all'}</button>` : '<span class="muted">No NBA games this day.</span>');
+  $$('#pb-games [data-day]').forEach(c => c.onclick = () => { pbPickDay(+c.dataset.day); renderPbGames(); });
+  $$('#pb-games [data-ev]').forEach(c => c.onclick = () => {
+    const id = c.dataset.ev;
+    S.pb.games.has(id) ? S.pb.games.delete(id) : S.pb.games.add(id);
+    S.pb.dirty = true; renderPbGames(); pbStale();
+  });
+  $('#pb-all')?.addEventListener('click', () => { S.pb.games = new Set(allOn ? [] : games.map(ev => String(ev.id))); S.pb.dirty = true; renderPbGames(); pbStale(); });
+}
+const pbStale = () => { if (S.pb.data) $('#pb-go').textContent = 'Rebuild with these games'; };
+
+function initPbTab() {
+  S.pb = { cat: 'MIX', rating: 85, legs: 3, games: null, data: null };
+  const seg = (sel, key, conv) => $$(`${sel} button`).forEach(b => b.onclick = () => {
+    S.pb[key] = conv(b.dataset.v);
+    $$(`${sel} button`).forEach(x => x.classList.toggle('on', x === b));
+    renderPb();
+  });
+  seg('#pb-cat', 'cat', String);
+  // Legs: 2 to 16 (some books allow 16-leg parlays).
+  const legSel = $('#pb-legs-n');
+  legSel.innerHTML = Array.from({ length: PB_MAX_LEGS - 1 }, (_, i) => i + 2).map(n => `<option value="${n}" ${n === S.pb.legs ? 'selected' : ''}>${n} legs</option>`).join('');
+  const setLegs = n => { S.pb.legs = Math.max(2, Math.min(PB_MAX_LEGS, n)); legSel.value = S.pb.legs; renderPb(); };
+  legSel.onchange = () => setLegs(+legSel.value);
+  $$('#pb-legs [data-step]').forEach(b => b.onclick = () => setLegs(S.pb.legs + +b.dataset.step));
+  const r = $('#pb-rating');
+  const showR = () => { $('#pb-rating-v').textContent = r.value; $('#pb-rating-txt').textContent = pbLabel(+r.value);
+    $('#pb-rating-v').className = `pb-rate ${pbClass(+r.value)}`; };
+  r.oninput = () => { S.pb.rating = +r.value; showR(); renderPb(); };
+  showR();
+  $('#pb-go').onclick = () => { $('#pb-go').textContent = 'Build parlays'; S.pb.dirty = false; pbLoad(); };
+}
+
 // ---------------------------------------------------------------- boot
 (async function boot() {
   const now = new Date(), y = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
@@ -2165,6 +2632,8 @@ function showSharedBanned() {
   renderTeamGrid();
   initPlayerTab();
   initH2HTab();
+  initPvtTab();
+  initPbTab();
   initInjuryTab();
   initBannedTab();
   initSlip();

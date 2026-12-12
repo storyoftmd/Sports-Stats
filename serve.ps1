@@ -27,6 +27,7 @@ function Get-Ttl([string]$u) {
   if ($u -match 'injur') { return 300 }               # injuries: 5 min
   if ($u -match '/news') { return 300 }               # news list + articles: 5 min
   if ($u -match 'scoreboard') { return 60 }           # today's games / live scores: 1 min
+  if ($u -match 'gamelog\?season=') { return 86400 }  # past seasons only (Player vs Team)
   if ($u -match 'gamelog|schedule|scoreboard') { return 600 }
   if ($u -match 'summary') { return 21600 }           # only finished games are looked up
   if ($u -match 'standings') { return 3600 }

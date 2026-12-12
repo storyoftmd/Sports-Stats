@@ -31,7 +31,9 @@
       <button class="tab" data-tab="teams" role="tab">Teams &amp; Rosters<small>All 30 teams</small></button>
       <button class="tab" data-tab="player" role="tab">Player Form<small>Last 5 / 10 games</small></button>
       <button class="tab" data-tab="h2h" role="tab">Head-to-Head<small>Past meetings</small></button>
+      <button class="tab" data-tab="pvt" role="tab">Player vs Team<small>History vs an opponent</small></button>
       <button class="tab" data-tab="injuries" role="tab">Injury Report<small>Official NBA report</small></button>
+      <button class="tab" data-tab="parlay" role="tab">Parlay Builder<small>Auto-built by rating</small></button>
       <button class="tab" data-tab="odds" role="tab">Odds Calculator<small>Parlays, payouts &amp; value</small></button>
       <button class="tab" data-tab="banned" role="tab">🚫 Banned List<small>Your grudge list</small></button>
     </nav>
@@ -111,6 +113,26 @@
       <div id="h2h-view"><p class="empty">Pick two teams to compare every game they've played against each other this season.</p></div>
     </section>
 
+    <!-- PLAYER VS TEAM -->
+    <section class="panel" id="tab-pvt">
+      <div class="page-intro"><h2>Player vs Team</h2>
+        <p>How every player on both teams has played against tonight's opponent, this season and in past seasons.
+          See who usually goes off against a team, who struggles, and their tendencies, game by game.</p></div>
+      <div class="controls" id="pvt-games"></div>
+      <div class="controls">
+        <label>Team A <select id="pvt-a"></select></label>
+        <span class="vs">vs</span>
+        <label>Team B <select id="pvt-b"></select></label>
+        <div class="seg" id="pvt-seasons">
+          <button data-n="1">This season</button>
+          <button data-n="2" class="on">+ Last season</button>
+          <button data-n="3">Last 3 seasons</button>
+        </div>
+        <button class="btn" id="pvt-go">Show history</button>
+      </div>
+      <div id="pvt-view"><p class="empty">Tap one of today's games or pick two teams.</p></div>
+    </section>
+
     <!-- INJURIES -->
     <section class="panel" id="tab-injuries">
       <div class="page-intro"><h2>Injury Report</h2>
@@ -126,6 +148,34 @@
       <div id="inj-official"></div>
       <h3 class="section-title">Injury notes &amp; return timelines <span class="muted">(ESPN / RotoWire)</span></h3>
       <div id="inj-notes"></div>
+    </section>
+
+    <!-- PARLAY BUILDER -->
+    <section class="panel" id="tab-parlay">
+      <div class="page-intro"><h2>Parlay Builder</h2>
+        <p>Pick a type and a rating, and get ready-made parlays from tonight's games. A high rating means safer lines and shorter odds.
+          A low rating means bigger lines, bigger payouts and a much smaller chance.</p></div>
+      <div class="controls" id="pb-games"></div>
+      <div class="controls">
+        <div class="seg" id="pb-cat">
+          <button data-v="PTS">Points</button><button data-v="REB">Rebounds</button><button data-v="AST">Assists</button>
+          <button data-v="PRA">PRA</button><button data-v="MIX" class="on">Mix</button>
+        </div>
+        <div class="pb-legs" id="pb-legs">
+          <button class="btn ghost sm" data-step="-1" aria-label="Fewer legs">−</button>
+          <label class="pb-legs-sel"><select id="pb-legs-n" aria-label="Legs per parlay"></select></label>
+          <button class="btn ghost sm" data-step="1" aria-label="More legs">+</button>
+        </div>
+      </div>
+      <div class="pb-slider">
+        <label for="pb-rating">Leg rating</label>
+        <span class="pb-rate r-hi" id="pb-rating-v">85</span>
+        <input type="range" id="pb-rating" min="30" max="95" step="5" value="85">
+        <span class="muted" id="pb-rating-txt"></span>
+      </div>
+      <div class="pb-scale muted"><span>30 · longshot</span><span>95 · safest</span></div>
+      <div class="controls"><button class="btn" id="pb-go">Build parlays</button></div>
+      <div id="pb-view"><p class="empty">Choose a type and rating, then tap Build parlays. The first build reads every rotation player's game log, which takes a moment.</p></div>
     </section>
 
     <!-- ODDS CALCULATOR -->
