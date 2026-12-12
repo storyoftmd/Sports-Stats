@@ -743,3 +743,13 @@ textarea { background: var(--card); color: var(--text); border: 1px solid var(--
 .ck-flags li.warn { color: var(--warn); } .ck-flags li.warn::before { content: '⚠'; }
 .ck-flags li.good { color: var(--good); } .ck-flags li.good::before { content: '✔'; }
 .ck-safer { margin-top: 6px; font-size: 13px; color: var(--info); }
+
+/* Today's Games: position filter for both teams' player tables */
+.gp-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.gp-filter .gp-pos { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.gp-filter .gp-pos input { margin: 0; accent-color: var(--accent); }
+.gp-filter .gp-sortlbl { margin-left: 8px; }
+.gp-filter select { width: auto; min-width: 0; }
+.gp-roster tr.gp-total td { border-top: 2px solid var(--line); font-weight: 600; background: var(--card2); }
+.gp-filter .gp-pos { flex: none; width: auto; }
+.gp-filter .gp-pos input { width: auto; min-width: 0; padding: 0; }

@@ -1461,6 +1461,7 @@ async function openGame(evId) {
     <p class="muted gp-note">Projected from each team's depth chart: starters are paired by position (PG vs PG, SG vs SG…), skipping anyone listed Out.
       Coaches switch assignments during games, so treat this as the most likely starting matchup, not a guarantee.</p>
     <h3 class="section-title">Every player, last 5 games <span class="muted">· click a row for each game</span></h3>
+    <div class="gp-filter" id="gp-filter"></div>
     <div class="gp-rosters" id="gp-rosters"></div>`;
   view.scrollIntoView({ behavior: 'smooth', block: 'start' });
   $('#gp-h2h').onclick = () => { $('#h2h-a').value = A.id; $('#h2h-b').value = H.id; showTab('h2h'); $('#h2h-go').click(); };
@@ -1474,6 +1475,7 @@ async function openGame(evId) {
   S.gpR = null; S.rtOpen = null; S.gpMu = null;
   const draw = () => {
     if (S.game !== ev) return;
+    renderGpFilter(draw);
     renderMatchups(A, H, fa, fh);
     renderGameRoster(A, H, ra, 'a');
     renderGameRoster(H, A, rh, 'h');
@@ -1751,10 +1753,36 @@ function renderMatchups(A, H, fa, fh) {
   $$('#gp-matchups .rt-why').forEach(el => el.onclick = e => e.stopPropagation());
 }
 
+// Position check boxes and a sort for both teams' player tables (kept while switching games).
+const GP_SORTS = [['min', 'Minutes', g => g.min], ['pts', 'Points', g => g.pts], ['reb', 'Rebounds', g => g.reb], ['ast', 'Assists', g => g.ast],
+  ['tpm', '3-pointers', g => g.tpm], ['pra', 'PRA', g => g.pts + g.reb + g.ast]];
+function renderGpFilter(redraw) {
+  S.gpPos ||= new Set(POSITIONS);
+  S.gpSort ||= 'min';
+  const box = $('#gp-filter');
+  if (!box) return;
+  box.innerHTML = `<span class="muted">Show:</span>
+    ${POSITIONS.map(p => `<label class="chip gp-pos ${S.gpPos.has(p) ? 'on' : ''}"><input type="checkbox" data-pos="${p}" ${S.gpPos.has(p) ? 'checked' : ''}> ${POS_NAMES[p]}</label>`).join('')}
+    <span class="muted gp-sortlbl">Sort by:</span>
+    <select id="gp-sort" aria-label="Sort players by">${GP_SORTS.map(([k, l]) => `<option value="${k}" ${k === S.gpSort ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  $$('#gp-filter [data-pos]').forEach(c => c.onchange = () => {
+    c.checked ? S.gpPos.add(c.dataset.pos) : S.gpPos.delete(c.dataset.pos);
+    if (!S.gpPos.size) S.gpPos = new Set(POSITIONS);   // unticking everything shows everyone again
+    redraw();
+  });
+  $('#gp-sort').onchange = () => { S.gpSort = $('#gp-sort').value; redraw(); };
+}
+
 function renderGameRoster(T, Opp, roster, key) {
   const open = S.gpOpen || (S.gpOpen = new Set());
-  const rows = roster.players.map(p => ({ p, g: last5(p.id) }))
-    .sort((x, y) => isOut(x.p) - isOut(y.p) || (avg(y.g || [], g => g.min) || 0) - (avg(x.g || [], g => g.min) || 0));
+  const pos = S.gpPos || new Set(POSITIONS), all = pos.size === POSITIONS.length;
+  const sortF = (GP_SORTS.find(s => s[0] === S.gpSort) || GP_SORTS[0])[2];
+  const rows = roster.players.filter(p => all || pos.has(p.pos)).map(p => ({ p, g: last5(p.id) }))
+    .sort((x, y) => isOut(x.p) - isOut(y.p) || (avg(y.g || [], sortF) || 0) - (avg(x.g || [], sortF) || 0));
+  // Group totals for the players shown (not out, with games): makes the two teams easy to compare.
+  const live = rows.filter(r => !isOut(r.p) && r.g?.length);
+  const tot = f => fmt1(live.reduce((s, r) => s + avg(r.g, f), 0));
+  const groupName = all ? 'Whole team' : POSITIONS.filter(p => pos.has(p)).map(p => POS_NAMES[p]).join(' + ');
   const A = (g, f) => g?.length ? fmt1(avg(g, f)) : g ? '–' : '…';
   const mySide = key === 'a' ? 'a' : 'b', defSide = mySide === 'a' ? 'b' : 'a';
   const rated = !!S.gpR;
@@ -1791,7 +1819,11 @@ function renderGameRoster(T, Opp, roster, key) {
       <tr><th class="l">Player</th><th class="l">Pos</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th><th>PRA</th>
       <th title="Last-5 points adjusted for how much ${esc(Opp.name)} allows to his position">Proj PTS</th>
       <th>STL</th><th>BLK</th><th>DREB</th><th title="Average plus/minus: team points minus opponent points while he's on the floor">+/-</th>
-      <th title="Points per game against ${esc(Opp.name)} this season">vs ${esc(Opp.abbr)}</th></tr></thead><tbody>${body}</tbody></table></div>`;
+      <th title="Points per game against ${esc(Opp.name)} this season">vs ${esc(Opp.abbr)}</th></tr></thead><tbody>${body ||
+        `<tr><td class="l muted" colspan="14">No ${esc(groupName.toLowerCase())} listed.</td></tr>`}</tbody>
+      ${live.length ? `<tfoot><tr class="gp-total"><td class="l" colspan="2">${esc(groupName)} total <span class="muted">(${live.length} playing${rows.some(r => !isOut(r.p) && !r.g) ? ', still loading…' : ''})</span></td>
+        <td></td><td><b>${tot(x => x.pts)}</b></td><td>${tot(x => x.reb)}</td><td>${tot(x => x.ast)}</td><td>${tot(x => x.tpm)}</td>
+        <td>${tot(x => x.pts + x.reb + x.ast)}</td><td colspan="6"></td></tr></tfoot>` : ''}</table></div>`;
   $$('.gp-row', box).forEach(r => r.onclick = () => {
     open.has(r.dataset.pid) ? open.delete(r.dataset.pid) : open.add(r.dataset.pid);
     renderGameRoster(T, Opp, roster, key);
