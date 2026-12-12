@@ -34,6 +34,7 @@
       <button class="tab" data-tab="pvt" role="tab">Player vs Team<small>History vs an opponent</small></button>
       <button class="tab" data-tab="injuries" role="tab">Injury Report<small>Official NBA report</small></button>
       <button class="tab" data-tab="parlay" role="tab">Parlay Builder<small>Auto-built by rating</small></button>
+      <button class="tab" data-tab="check" role="tab">Check My Parlay<small>Grade any slip</small></button>
       <button class="tab" data-tab="odds" role="tab">Odds Calculator<small>Parlays, payouts &amp; value</small></button>
       <button class="tab" data-tab="banned" role="tab">🚫 Banned List<small>Your grudge list</small></button>
     </nav>
@@ -176,6 +177,26 @@
       <div class="pb-scale muted"><span>30 · longshot</span><span>95 · safest</span></div>
       <div class="controls"><button class="btn" id="pb-go">Build parlays</button></div>
       <div id="pb-view"><p class="empty">Choose a type and rating, then tap Build parlays. The first build reads every rotation player's game log, which takes a moment.</p></div>
+    </section>
+
+    <!-- CHECK MY PARLAY -->
+    <section class="panel" id="tab-check">
+      <div class="page-intro"><h2>Check My Parlay</h2>
+        <p>Built a parlay on any sportsbook? Type it or paste it here before you place it. Each leg gets graded on hit rates, injuries,
+          tonight's matchup and the price, and you'll see the weakest legs and safer swaps.</p></div>
+      <textarea id="ck-text" rows="7" placeholder="One leg per line, or paste your slip. For example:
+Tyler Herro over 19.5 points -129
+Jalen Brunson 25+ points +110
+Karl-Anthony Towns 10+ rebounds
+SGA 6+ assists -150"></textarea>
+      <div class="controls ck-controls">
+        <label>Total parlay odds (optional) <input id="ck-total" placeholder="e.g. +1450" autocomplete="off"></label>
+        <button class="btn" id="ck-go">Check my parlay</button>
+        <button class="btn ghost" id="ck-slip">Use my slip</button>
+        <button class="btn ghost" id="ck-clear">Clear</button>
+      </div>
+      <div id="ck-view"><p class="empty">Write each leg as player, over/under or N+, the line, the stat and (if you have it) the odds.
+        Points, rebounds, assists, 3-pointers, PRA, P+R, P+A, R+A, steals and blocks all work. Nicknames like SGA, KAT and Wemby work too.</p></div>
     </section>
 
     <!-- ODDS CALCULATOR -->

@@ -36,7 +36,7 @@ Hand off by naming the agent and giving a precise brief: which teams/players/gam
   `functions/api/injury-reports.js` (free plan: max 50 outside requests per call, so the report list is checked in two halves, `part=0|1`).
   Locally, `serve.ps1` does the same job on `http://localhost:8080` (started with `start.bat`). Keep both in step.
 - `public/index.html`, `public/styles.css`, `public/app.js` (plus `odds.js`, `reports.js`, `status.js`, `office.js`): the whole front end, no build step.
-- **Tabs, in order:** Home · Today's Games · Teams & Rosters · Player Form · Head-to-Head · Player vs Team · Injury Report · Parlay Builder · Odds Calculator · 🚫 Banned List.
+- **Tabs, in order:** Home · Today's Games · Teams & Rosters · Player Form · Head-to-Head · Player vs Team · Injury Report · Parlay Builder · Check My Parlay · Odds Calculator · 🚫 Banned List.
   Also: the notification bell (top right), the parlay slip button (bottom right), the theme picker (footer), `/status.html` and `/office.html`.
 - **Data sources** (all through the proxy):
   - Teams, rosters, depth charts, schedules, box scores (`summary`), scoreboard, standings, team stats, news, injuries:
@@ -56,7 +56,8 @@ Hand off by naming the agent and giving a precise brief: which teams/players/gam
 | G/F/C tags, "what changed" flags between reports, Changes-only filter | Injury Report | Magic |
 | Notification bell for injury changes (Mark all read, Clear, jump to the player) | Header | Magic |
 | Odds Calculator: parlay payout + EV, converter, no-vig fair odds, break-even | Odds Calculator | Jordan |
-| Parlay Builder: auto-built parlays (Points / Rebounds / Assists / PRA / Mix, 2-6 legs) at a chosen leg rating 30-95. Rating = est. chance: hit rate at that line L5 25% + L10 35% + season 40% (smoothed, capped 97), opponent points allowed for PTS/PRA, minus for falling minutes or day-to-day. Takes each player's highest line meeting the rating; fair odds only (no book odds). Uses the next slate when tonight's games are final | Parlay Builder | Jordan + Kobe |
+| Parlay Builder: auto-built parlays (Points / Rebounds / Assists / PRA / Mix, 2-16 legs) at a chosen leg rating 30-95, for a chosen day (today + 2). Rating = est. chance: hit rate at that line L5 25% + L10 35% + season 40% (smoothed, capped 97), opponent points allowed for PTS/PRA, minus for falling minutes or day-to-day. With Island Luck odds on (default; Kambi feed, cached 2 min), only real Island Luck lines are used, priced at their odds, and the rating is 50/50 our stats and the price's no-margin chance, with an edge per leg | Parlay Builder | Jordan + Kobe |
+| Check My Parlay: paste or type a parlay from any sportsbook (one leg per line, or a pasted multi-line slip; nicknames like SGA/KAT). Reads player, stat, line, over/under and odds; grades each leg the Parlay Builder way, flags injuries, no game today, cold streaks, minutes drops, lines far from average, short prices, banned players; shows chance all hit vs the payout, weakest legs, safer lines, same-game/same-player warnings, Island Luck's price for the same line. Quarter/half props aren't graded | Check My Parlay | Jordan + Kobe |
 | Player vs Team: every current player's games vs an opponent (this season, +last, or last 3), "usual" = same-season average, standouts, tendencies, games with former teams | Player vs Team | Kobe + Bird |
 | 5 color themes incl. a light one, saved per browser | Footer | Jordan |
 | Site status checks for every data source | `/status.html` | Kareem |
