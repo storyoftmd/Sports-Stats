@@ -2906,13 +2906,40 @@ function ckParse(text, index) {
   for (const [k, p] of byLast) if (p) take(k, p);
   found.sort((a, b) => a.at - b.at);
   const orig = i => map[Math.max(0, Math.min(map.length - 1, i - 1))] ?? 0;   // hay has a leading space
-  const legs = found.map((f, n) => {
-    const start = orig(f.at + 1), end = n + 1 < found.length ? orig(found[n + 1].at + 1) : text.length;
-    const nameEnd = Math.min(end, orig(f.end - 1) + 1);
-    return ckReadLeg(f.player, text.slice(start, end).trim(), text.slice(nameEnd, end));
+  if (!found.length) return { legs: [], unread: /[a-z]{3}/i.test(text) ? text.trim() : '' };
+  const pos = found.map(f => ({ player: f.player, start: orig(f.at + 1), nameEnd: orig(f.end - 1) + 1 }));
+  // Which text belongs to which name depends on the book's layout:
+  // 1) legs separated by blank lines, one name each → each leg is its own block;
+  // 2) the line and stat come BEFORE the name (details at the very top, nothing after the last name) → read backwards;
+  // 3) otherwise (typed lists, most slips) → the text after each name, up to the next name.
+  const hasInfo = s => { const r = ckReadLeg(null, s, s); return !!(r.stat && r.line != null); };
+  const blocks = [];
+  { let a = 0; const re = /\n[ \t]*\n/g; let m; while ((m = re.exec(text))) { blocks.push([a, m.index]); a = m.index + m[0].length; } blocks.push([a, text.length]); }
+  const bi = pos.map(p => blocks.findIndex(([a, b]) => p.start >= a && p.start < b));
+  const useBlocks = blocks.length > 1 && new Set(bi).size === bi.length && bi.every((b, n) => b >= 0
+    && hasInfo(text.slice(blocks[b][0], pos[n].start) + ' ' + text.slice(pos[n].nameEnd, blocks[b][1])));
+  const prefix = text.slice(0, pos[0].start), suffix = text.slice(pos[pos.length - 1].nameEnd);
+  const backwards = !useBlocks && hasInfo(prefix) && !hasInfo(suffix);
+  const legs = pos.map((p, n) => {
+    let a, b, seg;
+    if (useBlocks) { [a, b] = blocks[bi[n]]; seg = text.slice(a, p.start) + ' ' + text.slice(p.nameEnd, b); }
+    else if (backwards) { a = n ? pos[n - 1].nameEnd : 0; b = p.nameEnd; seg = text.slice(a, p.start); }
+    else { a = p.start; b = n + 1 < pos.length ? pos[n + 1].start : text.length; seg = text.slice(p.nameEnd, b); }
+    const leg = ckReadLeg(p.player, text.slice(a, b).trim(), seg);
+    if (backwards) {   // odds usually sit right under the name, before the next leg's line
+      const lines = text.slice(p.nameEnd, n + 1 < pos.length ? pos[n + 1].start : text.length).split('\n');
+      const cut = lines.findIndex((l, i) => i && CK_STATS.some(([, re]) => re.test(' ' + l.toLowerCase() + ' ')));
+      const after = (cut > 0 ? lines.slice(0, cut) : lines).join(' ');
+      const om = ckReadLeg(null, after, after);
+      if (om.dec) { leg.dec = om.dec; leg.us = om.us; leg.raw = (leg.raw + ' ' + after.trim()).trim(); }
+      else if (n && leg.dec) { leg.dec = leg.us = null; }
+    }
+    return leg;
   });
-  const before = found.length ? text.slice(0, orig(found[0].at + 1)).trim() : text.trim();
-  return { legs, unread: /[a-z]{3}/i.test(before) ? before : '' };
+  let unread = '';
+  if (useBlocks) unread = blocks.filter((_, i) => !bi.includes(i)).map(([a, b]) => text.slice(a, b).trim()).filter(s => /[a-z]{3}/i.test(s)).join(' · ');
+  else { const rest = (backwards ? suffix : prefix).trim(); unread = /[a-z]{3}/i.test(rest) && !/^[\s\d+.\-−–]*$/.test(rest) ? rest : ''; }
+  return { legs, unread };
 }
 
 // Stat, line, side and odds from one leg's text (the part after the player's name).
@@ -3079,6 +3106,7 @@ function ckRender() {
         <span class="muted">(${g.side === 'over' ? Math.ceil(g.line) + '+' : 'under ' + g.line})</span> · ${price}</div>
       <div class="muted pb-why">Last 5 ${g.r5.hits}/${g.r5.n} · last 10 ${g.r10.hits}/${g.r10.n} · season ${g.rs.hits}/${g.rs.n} · avg ${fmt1(g.avg)} (last 5: ${fmt1(g.l5avg)})${oppNote}</div>
       <div class="muted pb-why">His stats: ${Math.round(g.pModel * 100)}% (fair odds ${american(1 / g.pModel)})${g.implied ? ` · the odds: ${Math.round(g.implied * 100)}%` : ''}</div>
+      <div class="muted pb-why ck-src">Read from: “${esc(g.raw.replace(/\s+/g, ' ').slice(0, 140))}”</div>
       ${spark(g.games, f, g.line, g.side)}
       ${g.flags.length ? `<ul class="ck-flags">${g.flags.map(x => `<li class="${x.lvl}">${esc(x.text)}</li>`).join('')}</ul>` : ''}
       ${g.safer ? `<div class="ck-safer">Safer: <b>${g.side === 'over' ? Math.ceil(g.safer.line) + '+' : 'under ' + g.safer.line} ${esc(CK_STAT_NAMES[g.stat])}</b> (his stats: ${g.safer.rating}%${g.safer.il ? `, Island Luck ${esc(g.safer.il.us)}` : ''})</div>` : ''}
@@ -3126,6 +3154,7 @@ function ckRender() {
         <div><span>$10 pays</span><b>${bookDec ? '$' + (10 * bookDec).toFixed(2) : '–'}</b></div>
         <div><span>Fair odds</span><b class="${bookDec ? (bookDec >= fairDec ? 'good' : 'bad') : ''}">${american(fairDec)}</b></div></div>
       <div class="tk-notes">
+        <div class="ck-verify">Check each leg below matches your slip (each shows the text it was read from). If one's wrong, fix that line above and check again.</div>
         <div>${priceTxt}</div>
         ${weakest.length && ok.length > 1 ? `<div>Weakest leg${weakest.length > 1 ? 's' : ''}: ${weakest.map(g => {
           const without = chance / g.p;

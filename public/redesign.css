@@ -134,3 +134,5 @@ h1, h2, h3, .page-intro h2, .home-head h2, .section-title, .tk-title, .tk-stats 
 @media (prefers-reduced-motion: reduce) {
   .ring-arc, .spark i, .tk, .sk, .bsheet-card { animation: none !important; }
 }
+.ck-src { font-style: italic; opacity: .9; }
+.ck-verify { color: var(--info); }
