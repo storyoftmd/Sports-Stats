@@ -1,7 +1,8 @@
 // Courtside Edge: the NFL side. Same tools as the NBA side (games, rosters, form, head-to-head, player vs team,
 // injuries, Parlay Builder, Check My Parlay), built for football. Shared helpers (tickets, rings, charts, the slip,
 // the slip reader) come from app.js through initNfl().
-const NFL = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl';
+import { mlLoad, mlRender } from './moneyline.js';
+const NFL ='https://site.api.espn.com/apis/site/v2/sports/football/nfl';
 const NFL_LOG = 'https://site.api.espn.com/apis/common/v3/sports/football/nfl/athletes';
 const IL_BASE = 'https://eu.offering-api.kambicdn.com/offering/v2018/islandluck';
 const IL_Q = 'lang=en_US&market=BS&client_id=200&channel_id=1';
@@ -729,12 +730,17 @@ const PB_CATS = { MIX: ['PASS_YDS', 'RUSH_YDS', 'REC_YDS', 'REC', 'RR_YDS', 'PAS
   RUSH: ['RUSH_YDS', 'RUSH_ATT', 'RR_YDS'], REC: ['REC', 'REC_YDS', 'RR_YDS'], TD: ['TD'] };
 const PB_CAT_NAMES = { MIX: 'Mix', PASS: 'Passing', RUSH: 'Rushing', REC: 'Receiving', TD: 'Touchdowns' };
 function initPb() {
-  $$('#nflpb-cat button').forEach(b => b.onclick = () => { N.pb.cat = b.dataset.v; $$('#nflpb-cat button').forEach(x => x.classList.toggle('on', x === b)); if (N.pb.data) renderPb(); });
+  const rerender = () => { if (N.pb.data || N.pb.cat === 'ML') renderPb(); };
+  $$('#nflpb-cat button').forEach(b => b.onclick = () => {
+    N.pb.cat = b.dataset.v; $$('#nflpb-cat button').forEach(x => x.classList.toggle('on', x === b));
+    if (N.pb.cat === 'ML' && N.pb.rating > 65) { $('#nflpb-rating').value = 60; rate(); }   // moneyline favorites rarely rate above 85
+    renderPb();   // also clears moneyline picks when switching back to a props type that hasn't been built yet
+  });
   $('#nflpb-legs-n').innerHTML = Array.from({ length: 11 }, (_, i) => `<option value="${i + 2}" ${i + 2 === N.pb.legs ? 'selected' : ''}>${i + 2} legs</option>`).join('');
-  $('#nflpb-legs-n').onchange = () => { N.pb.legs = +$('#nflpb-legs-n').value; if (N.pb.data) renderPb(); };
-  $$('#nflpb-legs [data-step]').forEach(b => b.onclick = () => { N.pb.legs = Math.max(2, Math.min(12, N.pb.legs + +b.dataset.step)); $('#nflpb-legs-n').value = N.pb.legs; if (N.pb.data) renderPb(); });
+  $('#nflpb-legs-n').onchange = () => { N.pb.legs = +$('#nflpb-legs-n').value; rerender(); };
+  $$('#nflpb-legs [data-step]').forEach(b => b.onclick = () => { N.pb.legs = Math.max(2, Math.min(12, N.pb.legs + +b.dataset.step)); $('#nflpb-legs-n').value = N.pb.legs; rerender(); });
   const rate = () => { N.pb.rating = +$('#nflpb-rating').value; $('#nflpb-rating-v').textContent = N.pb.rating; $('#nflpb-rating-v').className = `pb-rate ${H.pbClass(N.pb.rating)}`; };
-  $('#nflpb-rating').oninput = rate; $('#nflpb-rating').onchange = () => { rate(); if (N.pb.data) renderPb(); }; rate();
+  $('#nflpb-rating').oninput = rate; $('#nflpb-rating').onchange = () => { rate(); rerender(); }; rate();
   $('#nflpb-go').onclick = pbLoad;
 }
 async function renderPbGames() {
@@ -757,6 +763,13 @@ async function pbLoad() {
     const wk = await loadWeek('cur');
     const evs = wk.events.filter(e => evState(e) === 'pre' && N.pb.sel?.has(e.id));
     if (!evs.length) { view.innerHTML = '<p class="empty">Pick at least one game that hasn\'t started.</p>'; return; }
+    if (N.pb.cat === 'ML') {   // moneylines: one summary per game, no game logs needed
+      view.innerHTML = H.loading('Reading each matchup, injuries and Island Luck\'s moneylines…');
+      N.pb.ml = await mlLoad({ sport: 'nfl', events: evs, getJSON: H.getJSON, pool: H.pool });
+      N.pb.mlKey = nflPbKey();
+      renderPb();
+      return;
+    }
     const [il] = await Promise.all([loadIslandLuck(evs), loadDefense().catch(() => null), loadInjuries().catch(() => null)]);
     N.pb.il = il;
     const pool = [];
@@ -821,7 +834,20 @@ function pbBuild() {
   return { parlays: parlays.map(legs => ({ legs, chance: legs.reduce((s, l) => s * l.p, 1), dec: legs.reduce((s, l) => s / l.p, 1),
     ilDec: legs.every(l => l.il) ? legs.reduce((s, l) => s * l.il.dec, 1) : null })), nCand: best.length, useIL };
 }
+const nflPbKey = () => [...(N.pb.sel || [])].sort().join();
 function renderPb() {
+  if (N.pb.cat === 'ML') {
+    const view = $('#nflpb-view');
+    if (!N.pb.ml || N.pb.mlKey !== nflPbKey()) { pbLoad(); return; }
+    mlRender(view, N.pb.ml, { rating: N.pb.rating, legs: N.pb.legs, title: N.week?.label || 'This week', sportName: 'NFL' }, H);
+    view.querySelector('[data-ml-refresh]')?.addEventListener('click', () => { N.pb.ml = null; pbLoad(); });
+    return;
+  }
+  if (!N.pb.data) {
+    const view = $('#nflpb-view');
+    if (view.querySelector('.ml-leg, .ml-all')) view.innerHTML = '<p class="empty">Tap Build parlays for player props with these games.</p>';
+    return;
+  }
   const view = $('#nflpb-view'), { parlays, nCand, useIL } = pbBuild(), il = N.pb.il;
   N.pb.built = parlays;
   const nIL = Object.keys(il?.games || {}).length;

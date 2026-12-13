@@ -136,3 +136,23 @@ h1, h2, h3, .page-intro h2, .home-head h2, .section-title, .tk-title, .tk-stats 
 }
 .ck-src { font-style: italic; opacity: .9; }
 .ck-verify { color: var(--info); }
+
+/* Moneyline picks: each team taps open to show why */
+.ml-leg { border-top: 1px dashed var(--line); }
+.ml-leg > summary { list-style: none; display: flex; gap: 12px; align-items: center; padding: 12px 0; cursor: pointer; }
+.ml-leg > summary::-webkit-details-marker { display: none; }
+.ml-leg > summary .tk-main { flex: 1; min-width: 0; }
+.ml-logo { width: 40px; height: 40px; object-fit: contain; flex: none; }
+.ml-tap { font-size: 12px; font-weight: 700; color: var(--accent); margin-top: 4px; }
+.ml-leg[open] .ml-tap span { display: inline-block; transform: rotate(180deg); }
+.ml-why { list-style: none; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--card2); display: grid; gap: 7px; font-size: 13.5px; line-height: 1.45; }
+.ml-why li { display: flex; gap: 8px; }
+.ml-dot { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 13px; background: var(--line); color: var(--muted); margin-top: 1px; }
+.ml-good .ml-dot { background: rgba(47,191,113,.18); color: #2fbf71; }
+.ml-bad .ml-dot { background: rgba(239,77,77,.18); color: #ef4d4d; }
+.ml-all { display: grid; gap: 10px; margin: 8px 0 16px; }
+.ml-game { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 0 14px; }
+.ml-game > .ml-leg { border-top: 0; }
+.ml-other > summary { cursor: pointer; font-size: 13px; padding: 0 0 12px; }
+/* Parlay Builder types: wrap onto two lines on narrow phones instead of cutting off Mix / Moneyline */
+#pb-cat, #nflpb-cat { flex-wrap: wrap; overflow: visible; height: auto; border-radius: 16px; max-width: 100%; }
