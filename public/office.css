@@ -91,3 +91,12 @@
 .strip-btn .sn { font-weight: 700; font-size: 13px; }
 .strip-btn .st { color: var(--muted); font-size: 11px; }
 .office-foot { margin-top: 14px; font-size: 12.5px; }
+
+/* NBA court / NFL field switch */
+.office-switch { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line); margin-left: auto; }
+.office-switch button { border: 0; background: none; color: var(--muted); font: 600 13px/1 inherit; padding: 7px 12px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+.office-switch button.on { background: var(--accent); color: #fff; }
+.office-switch + .office-clock { margin-left: 12px; }
+/* The field: turf instead of hardwood */
+.court.field { background: #2a7234; box-shadow: 0 0 0 14px #1f5a2a, 0 0 0 16px #2c3e63, 0 40px 80px rgba(0,0,0,.6); }
+.board.playbook svg { display: block; background: #fbfbf7; border-radius: 4px; margin: 4px 0; }

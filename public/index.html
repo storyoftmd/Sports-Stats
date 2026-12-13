@@ -10,7 +10,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="redesign.css">
-  <script>try { var t = localStorage.getItem('courtside-edge.theme'); if (t && t !== 'midnight') document.documentElement.dataset.theme = t; } catch (e) {}</script>
+  <link rel="stylesheet" href="nfl.css">
+  <script>try { if (localStorage.getItem('courtside-edge.sport') === 'nfl' && !/^#(?!nfl-)\w/.test(location.hash)) document.documentElement.classList.add('pre-nfl'); var t = localStorage.getItem('courtside-edge.theme'); if (t && t !== 'midnight') document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
 <body>
   <header class="topbar">
@@ -21,6 +22,10 @@
         <div class="brand-sub" id="season-label">NBA stats for smarter parlays</div>
       </div>
     </button>
+    <div class="sport-switch" role="group" aria-label="Sport">
+      <button data-sport="nba" class="on" title="NBA"><span aria-hidden="true">🏀</span> NBA</button>
+      <button data-sport="nfl" title="NFL"><span aria-hidden="true">🏈</span> NFL</button>
+    </div>
     <div class="bell-wrap">
       <button class="bell" id="bell" aria-label="Injury report changes" aria-haspopup="true" aria-expanded="false">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -39,6 +44,15 @@
       <button class="tab" data-tab="injuries" role="tab">Injury Report<small>Official NBA report</small></button>
       <button class="tab" data-tab="parlay" role="tab">Parlay Builder<small>Auto-built by rating</small></button>
       <button class="tab" data-tab="check" role="tab">Check My Parlay<small>Grade any slip</small></button>
+      <button class="tab nfl-tab" data-tab="nfl-home" role="tab">Home<small>This week &amp; news</small></button>
+      <button class="tab nfl-tab" data-tab="nfl-game" role="tab">This Week's Games<small>Matchups &amp; last 5</small></button>
+      <button class="tab nfl-tab" data-tab="nfl-teams" role="tab">Teams &amp; Rosters<small>All 32 teams</small></button>
+      <button class="tab nfl-tab" data-tab="nfl-player" role="tab">Player Form<small>Every game, every stat</small></button>
+      <button class="tab nfl-tab" data-tab="nfl-h2h" role="tab">Head-to-Head<small>Past meetings</small></button>
+      <button class="tab nfl-tab" data-tab="nfl-pvt" role="tab">Player vs Team<small>History vs an opponent</small></button>
+      <button class="tab nfl-tab" data-tab="nfl-injuries" role="tab">Injury Report<small>All 32 teams</small></button>
+      <button class="tab nfl-tab" data-tab="nfl-parlay" role="tab">Parlay Builder<small>Auto-built by rating</small></button>
+      <button class="tab nfl-tab" data-tab="nfl-check" role="tab">Check My Parlay<small>Grade any slip</small></button>
       <button class="tab" data-tab="odds" role="tab">Odds Calculator<small>Parlays, payouts &amp; value</small></button>
       <button class="tab" data-tab="banned" role="tab">🚫 Banned List<small>Your grudge list</small></button>
     </nav>
@@ -201,6 +215,127 @@ SGA 6+ assists -150"></textarea>
       </div>
       <div id="ck-view"><p class="empty">Write each leg as player, over/under or N+, the line, the stat and (if you have it) the odds.
         Points, rebounds, assists, 3-pointers, PRA, P+R, P+A, R+A, steals and blocks all work. Nicknames like SGA, KAT and Wemby work too.</p></div>
+    </section>
+
+    <!-- ======================= NFL ======================= -->
+    <section class="panel" id="tab-nfl-home">
+      <div class="hero nfl-hero">
+        <img class="hero-logo" src="football.svg" alt="Courtside Edge NFL">
+        <div class="hero-text">
+          <div class="hero-date" id="nfl-hero-date"></div>
+          <h1>Every leg, backed by the numbers.</h1>
+          <p>All 32 teams: rosters and depth charts, every player's game log, head-to-head history, injuries, Island Luck props and the latest NFL news.</p>
+          <div class="hero-actions">
+            <button class="btn" data-goto="nfl-teams">Browse all 32 teams</button>
+            <button class="btn ghost" data-goto="nfl-injuries">Injury report</button>
+            <button class="btn ghost" data-goto="nfl-parlay">Build a parlay</button>
+          </div>
+        </div>
+      </div>
+      <div class="home-head"><h2>This week's games</h2><span class="muted" id="nfl-games-sub"></span></div>
+      <div id="nfl-home-games" class="games-strip nfl-out"></div>
+      <div class="home-head"><h2>This week's best spots</h2><span class="muted">Starters running hot or cold coming into this week</span></div>
+      <div id="nfl-home-spots"><button class="btn" id="nfl-spots-scan">Scan this week's slate</button>
+        <span class="muted spots-hint">Checks every starting QB, RB, WR and TE: last 3 games vs their season average.</span></div>
+      <div class="home-head"><h2>Latest NFL news</h2></div>
+      <div id="nfl-home-news"></div>
+    </section>
+
+    <section class="panel" id="tab-nfl-game">
+      <div class="page-intro"><h2>This Week's Games</h2>
+        <p>Pick a game for the team comparison, every key player's last 5 games by position, and both teams' injuries.</p></div>
+      <div class="controls nfl-weeks"><button class="btn ghost sm" id="nfl-wk-prev">← Previous week</button><b id="nfl-wk-label"></b>
+        <button class="btn ghost sm" id="nfl-wk-next">Next week →</button><button class="btn ghost sm" id="nfl-wk-cur">This week</button></div>
+      <div id="nfl-game-list" class="games-strip nfl-out"></div>
+      <div id="nfl-game-view"><p class="empty">Pick one of this week's games above.</p></div>
+    </section>
+
+    <section class="panel" id="tab-nfl-teams">
+      <div class="page-intro"><h2>Teams &amp; Rosters</h2>
+        <p>Pick a team for its full roster: offense, defense, special teams, injured reserve and practice squad. ★ marks depth-chart starters.</p></div>
+      <div id="nfl-team-grid" class="team-grid nfl-out"></div>
+      <div id="nfl-roster-view" class="hidden"></div>
+    </section>
+
+    <section class="panel" id="tab-nfl-player">
+      <div class="page-intro"><h2>Player Form</h2>
+        <p>Every game this season with every stat ESPN keeps for his position, and how often he clears a prop line.</p></div>
+      <div class="controls">
+        <label>Team <select id="nflpl-team"></select></label>
+        <label>Player <select id="nflpl-player"><option value="">Pick a team first</option></select></label>
+        <div class="seg" id="nflpl-n"><button data-n="3">Last 3</button><button data-n="5" class="on">Last 5</button><button data-n="10">Last 10</button><button data-n="99">Season</button></div>
+      </div>
+      <div id="nfl-player-view" class="nfl-out"><p class="empty">Pick a team and a player.</p></div>
+    </section>
+
+    <section class="panel" id="tab-nfl-h2h">
+      <div class="page-intro"><h2>Head-to-Head</h2>
+        <p>Every time two teams have met in the last few seasons: the score, yards, turnovers and each side's top passer, rusher and receiver.</p></div>
+      <div class="controls">
+        <label>Team A <select id="nflh2h-a"></select></label><span class="vs">vs</span><label>Team B <select id="nflh2h-b"></select></label>
+        <label>Seasons <select id="nflh2h-seasons"><option value="2">Last 2</option><option value="3" selected>Last 3</option><option value="5">Last 5</option></select></label>
+        <button class="btn" id="nflh2h-go">Compare</button>
+      </div>
+      <div id="nfl-h2h-view" class="nfl-out"><p class="empty">Pick two teams to see every recent meeting.</p></div>
+    </section>
+
+    <section class="panel" id="tab-nfl-pvt">
+      <div class="page-intro"><h2>Player vs Team</h2>
+        <p>How a player has done against one opponent over the last few seasons, compared with his usual numbers.</p></div>
+      <div class="controls">
+        <label>Team <select id="nflpvt-team"></select></label><label>Player <select id="nflpvt-player"></select></label>
+        <span class="vs">vs</span><label>Opponent <select id="nflpvt-opp"></select></label>
+        <label>Seasons <select id="nflpvt-seasons"><option value="2">Last 2</option><option value="3" selected>Last 3</option><option value="5">Last 5</option></select></label>
+        <button class="btn" id="nflpvt-go">Show history</button>
+      </div>
+      <div id="nfl-pvt-view" class="nfl-out"><p class="empty">Pick a player and an opponent.</p></div>
+    </section>
+
+    <section class="panel" id="tab-nfl-injuries">
+      <div class="page-intro"><h2>Injury Report</h2>
+        <p>Every team's injury list from ESPN: game status, the injury, estimated return and the latest note. Refreshes every 5 minutes.</p></div>
+      <div class="controls">
+        <label>Team <select id="nflinj-team"></select></label>
+        <label>Player <input id="nflinj-search" type="search" placeholder="Search a name"></label>
+        <div class="chips" id="nflinj-status"></div>
+        <button class="btn ghost" id="nflinj-refresh">Refresh now</button>
+      </div>
+      <p class="muted" id="nflinj-sub"></p>
+      <div id="nfl-inj-list" class="nfl-out"></div>
+    </section>
+
+    <section class="panel" id="tab-nfl-parlay">
+      <div class="page-intro"><h2>Parlay Builder</h2>
+        <p>Pick a type and a rating, and get ready-made parlays from this week's games, using Island Luck's real prop lines when they're up.
+          A high rating means safer lines and shorter odds.</p></div>
+      <div class="controls" id="nflpb-games"></div>
+      <div class="controls">
+        <div class="seg" id="nflpb-cat"><button data-v="PASS">Passing</button><button data-v="RUSH">Rushing</button><button data-v="REC">Receiving</button>
+          <button data-v="TD">Touchdowns</button><button data-v="MIX" class="on">Mix</button></div>
+        <div class="pb-legs" id="nflpb-legs"><button class="btn ghost sm" data-step="-1" aria-label="Fewer legs">−</button>
+          <label class="pb-legs-sel"><select id="nflpb-legs-n" aria-label="Legs per parlay"></select></label>
+          <button class="btn ghost sm" data-step="1" aria-label="More legs">+</button></div>
+      </div>
+      <div class="pb-slider"><label for="nflpb-rating">Leg rating</label><span class="pb-rate r-hi" id="nflpb-rating-v">80</span>
+        <input type="range" id="nflpb-rating" min="30" max="95" step="5" value="80"></div>
+      <div class="pb-scale muted"><span>30 · longshot</span><span>95 · safest</span></div>
+      <div class="controls"><button class="btn" id="nflpb-go">Build parlays</button></div>
+      <div id="nflpb-view" class="nfl-out"><p class="empty">Choose a type and rating, then tap Build parlays. The first build reads every starter's game log, which takes a moment.</p></div>
+    </section>
+
+    <section class="panel" id="tab-nfl-check">
+      <div class="page-intro"><h2>Check My Parlay</h2>
+        <p>Built an NFL parlay on any sportsbook? Paste it here before you place it. Each leg is graded on his game log, this week's opponent, injuries and the price.</p></div>
+      <textarea id="nflck-text" rows="7" placeholder="One leg per line, or paste your slip. For example:
+Patrick Mahomes over 249.5 passing yards -115
+Travis Kelce 5+ receptions +120
+CMC anytime TD -150
+Puka Nacua 80+ receiving yards"></textarea>
+      <div class="controls ck-controls">
+        <label>Total parlay odds (optional) <input id="nflck-total" placeholder="e.g. +1450" autocomplete="off"></label>
+        <button class="btn" id="nflck-go">Check my parlay</button><button class="btn ghost" id="nflck-clear">Clear</button>
+      </div>
+      <div id="nflck-view" class="nfl-out"><p class="empty">Passing, rushing and receiving yards, completions, attempts, carries, receptions, anytime TDs, tackles, sacks and field goals all work.</p></div>
     </section>
 
     <!-- ODDS CALCULATOR -->
