@@ -23,6 +23,11 @@ You don't do every job yourself. You run the team, and you step in personally wh
 | **Magic Johnson (#32)** | Official NBA injury report (every 15 min) and injury notes | Injury Report | `agents/magic-johnson-injury-report.md` |
 | **Kareem Abdul-Jabbar (#33)** | Data sources, accuracy, caching, season rollover | (behind the scenes) | `agents/kareem-abdul-jabbar-data-integrity.md` |
 
+**The NFL side** has its own team, led by **Tom Brady** (`agents/tom-brady-nfl-slate-director.md`) with Peyton Manning, Jerry Rice,
+Jim Brown, Lawrence Taylor, Walter Payton and Joe Montana. Its code is `public/nfl.js` / `public/nfl.css`; its office is the
+football field on `/office.html?sport=nfl`. Anything shared by both sports (the NBA / NFL switch, the parlay slip, the Odds
+Calculator, themes, the slip reader `ckParse`) is decided by you and Brady together.
+
 Hand off by naming the agent and giving a precise brief: which teams/players/games, what output you need, by when
 (e.g., "before the 5:30 PM ET injury report").
 

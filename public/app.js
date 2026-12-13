@@ -2,6 +2,7 @@
 // serve.ps1 on this computer, or the Cloudflare Functions in /functions when hosted.
 import { fetchReportList } from './reports.js';
 import { initOdds } from './odds.js';
+import { initNfl, nflOnTab, nflSlip } from './nfl.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
 // Depth charts + game logs. (site.web.api.espn.com has the same data but refuses requests from Cloudflare.)
@@ -47,7 +48,33 @@ function getJSON(u) {
 const officeNote = (key, value) => { try { localStorage.setItem(`courtside-edge.office.${key}`, JSON.stringify({ ...value, at: Date.now() })); } catch { } };
 
 // ---------------------------------------------------------------- tabs
+// NBA / NFL switch. Each sport has its own tabs; the Odds Calculator is shared.
+const SPORT_KEY = 'courtside-edge.sport';
+const SHARED_TABS = ['odds'];
+let sport = 'nba', NBA_LABEL = 'NBA stats for smarter parlays';
+const BNAV = { nba: ['home', 'game', 'parlay', 'check'], nfl: ['nfl-home', 'nfl-game', 'nfl-parlay', 'nfl-check'] };
+function buildSheet() {
+  $('#bsheet-grid').innerHTML = $$('.tabs .tab').filter(t => SHARED_TABS.includes(t.dataset.tab) || t.dataset.tab.startsWith('nfl-') === (sport === 'nfl'))
+    .map(t => `<button data-tab="${t.dataset.tab}">${t.innerHTML}</button>`).join('');
+  $$('#bsheet-grid [data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+}
+function setSport(s) {
+  if (s === sport) return;
+  sport = s;
+  try { localStorage.setItem(SPORT_KEY, s); } catch { }
+  document.body.classList.toggle('sport-nfl', s === 'nfl');
+  document.documentElement.classList.remove('pre-nfl');
+  $$('.sport-switch button').forEach(b => b.classList.toggle('on', b.dataset.sport === s));
+  $('.brand-ball').src = s === 'nfl' ? 'football.svg' : 'favicon.svg';
+  $('link[rel="icon"]')?.setAttribute('href', s === 'nfl' ? 'football.svg' : 'favicon.svg');
+  $('.brand').dataset.goto = s === 'nfl' ? 'nfl-home' : 'home';
+  $('#season-label').textContent = s === 'nfl' ? `${new Date().getMonth() < 6 ? new Date().getFullYear() - 1 : new Date().getFullYear()} NFL season · stats for smarter parlays` : NBA_LABEL;
+  $$('#bnav [data-tab]').forEach((b, i) => b.dataset.tab = BNAV[s][i]);
+  buildSheet();
+}
 function showTab(name) {
+  if (!SHARED_TABS.includes(name)) setSport(name.startsWith('nfl-') ? 'nfl' : 'nba');
+  if (name.startsWith('nfl-')) nflOnTab(name);
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   $$('.panel').forEach(p => p.classList.toggle('active', p.id === `tab-${name}`));
   const on = $('.tab.active'), bar = $('.tabs');   // phones: keep the chosen tab visible in the swipeable row
@@ -67,12 +94,13 @@ function showTab(name) {
 }
 $$('.tab').forEach(t => t.onclick = () => showTab(t.dataset.tab));
 // Phone bottom bar + More sheet (built from the same tab list, so it stays in step with it).
-$('#bsheet-grid').innerHTML = $$('.tabs .tab').map(t => `<button data-tab="${t.dataset.tab}">${t.innerHTML}</button>`).join('');
-$$('#bnav [data-tab], #bsheet-grid [data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+buildSheet();
+$$('#bnav [data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+$$('.sport-switch button').forEach(b => b.onclick = () => showTab(b.dataset.sport === 'nfl' ? 'nfl-home' : 'home'));
 $('#bnav [data-more]').onclick = () => { $('#bsheet').hidden = !$('#bsheet').hidden; };
 $('#bsheet').onclick = e => { if (e.target.id === 'bsheet') $('#bsheet').hidden = true; };
 $$('#bnav button').forEach(b => b.classList.toggle('on', b.dataset.tab === 'home'));
-$$('[data-goto]').forEach(b => b.onclick = () => showTab(b.dataset.goto));
+$$('[data-goto]').forEach(b => b.onclick = () => showTab(b.dataset.goto));   // reads data-goto at click time (the brand changes with the sport)
 
 // ---------------------------------------------------------------- shared data
 const S = { teams: [], teamById: {}, rosters: {}, gamelogs: {}, nGames: 5, propStat: 'PTS', propLine: null, h2hStat: 'PTS', h2h: null,
@@ -1891,7 +1919,8 @@ function cleanStory(html) {
 }
 
 async function openArticle(id) {
-  const a = S.news.find(x => String(x.id) === String(id));
+  const a = typeof id === 'object' ? id : S.news.find(x => String(x.id) === String(id));
+  id = a?.id;
   if (!a) return;
   const web = a.links?.web?.href;
   const head = `<div class="reader-meta"><span class="kind k-${esc(a.type)}">${newsKind(a)}</span>
@@ -2097,16 +2126,17 @@ async function renderSlip() {
   const body = $('#slip-body');
   if (!legs.length) { body.innerHTML = '<h2>Your slip</h2><p class="empty">No legs yet. Add one from a player page or Tonight\'s best spots.</p>'; return; }
   body.innerHTML = '<h2>Your slip</h2>' + loading('Checking each leg…');
-  await pool(legs, 4, l => loadGamelog(l.playerId));
+  await pool(legs, 4, l => l.sport === 'nfl' ? nflSlip.load(l.playerId) : loadGamelog(l.playerId));
   if ($('#slip').classList.contains('hidden')) return;
+  const fOf = l => l.sport === 'nfl' ? nflSlip.f(l.stat) : STAT_DEFS[l.stat];
   const rate = (games, l) => {
-    const f = STAT_DEFS[l.stat];
+    const f = fOf(l);
     const hits = games.filter(g => l.side === 'over' ? f(g) > l.line : f(g) < l.line).length;
     return { hits, n: games.length, p: games.length ? hits / games.length : NaN };
   };
   let combined = 1;
   const rows = legs.map(l => {
-    const all = S.gamelogs[l.playerId] || [], f = STAT_DEFS[l.stat];
+    const all = (l.sport === 'nfl' ? nflSlip.games(l.playerId) : S.gamelogs[l.playerId]) || [], f = fOf(l);
     const r5 = rate(all.slice(0, 5), l), r10 = rate(all.slice(0, 10), l), rs = rate(all, l);
     combined *= Number.isFinite(r10.p) ? r10.p : 0;
     const ban = Ban.active(l.playerId, l.name);
@@ -2114,7 +2144,7 @@ async function renderSlip() {
     return `<tr>
       <td class="l"><b>${esc(l.name)}</b> ${ban ? '<span class="ban-mark" title="On your banned list">🚫</span>' : ''}<div class="muted">${esc(l.team)}</div></td>
       <td class="l"><select data-side="${l.id}"><option value="over" ${l.side === 'over' ? 'selected' : ''}>Over</option><option value="under" ${l.side === 'under' ? 'selected' : ''}>Under</option></select>
-        <input data-line="${l.id}" type="number" step="0.5" min="0" value="${l.line}"> <b>${esc(l.stat)}</b></td>
+        <input data-line="${l.id}" type="number" step="0.5" min="0" value="${l.line}"> <b>${esc(l.sport === 'nfl' ? nflSlip.short(l.stat) : l.stat)}</b>${l.sport === 'nfl' ? ' <span class="muted">NFL</span>' : ''}</td>
       <td class="${cls(r5.p)}">${r5.hits}/${r5.n}</td><td class="${cls(r10.p)}">${r10.hits}/${r10.n}</td>
       <td class="muted">${Number.isFinite(rs.p) ? Math.round(rs.p * 100) + '%' : '–'}</td>
       <td>${fmt1(avg(all.slice(0, 5), f))}</td>
@@ -2876,7 +2906,7 @@ function ckOdds(str) {
 }
 
 // Player names anywhere in the text; each leg is the text from one name to the next.
-function ckParse(text, index) {
+function ckParse(text, index, readLeg = ckReadLeg, aliases = CK_ALIASES, statRes = CK_STATS) {
   text = text.replace(/[−–]/g, '-');
   const { out, map } = ckNorm(text);
   const hay = ` ${out} `, found = [], taken = [];
@@ -2901,7 +2931,7 @@ function ckParse(text, index) {
     }
   }
   [...byKey].sort((a, b) => b[0].length - a[0].length).forEach(([k, p]) => take(k, p));
-  for (const [a, full] of Object.entries(CK_ALIASES)) { const p = byKey.get(normName(full)); if (p) take(a, p); }
+  for (const [a, full] of Object.entries(aliases)) { const p = byKey.get(normName(full)); if (p) take(a, p); }
   for (const [k, p] of byInit) if (p) take(k, p);
   for (const [k, p] of byLast) if (p) take(k, p);
   found.sort((a, b) => a.at - b.at);
@@ -2912,7 +2942,7 @@ function ckParse(text, index) {
   // 1) legs separated by blank lines, one name each → each leg is its own block;
   // 2) the line and stat come BEFORE the name (details at the very top, nothing after the last name) → read backwards;
   // 3) otherwise (typed lists, most slips) → the text after each name, up to the next name.
-  const hasInfo = s => { const r = ckReadLeg(null, s, s); return !!(r.stat && r.line != null); };
+  const hasInfo = s => { const r = readLeg(null, s, s); return !!(r.stat && r.line != null); };
   const blocks = [];
   { let a = 0; const re = /\n[ \t]*\n/g; let m; while ((m = re.exec(text))) { blocks.push([a, m.index]); a = m.index + m[0].length; } blocks.push([a, text.length]); }
   const bi = pos.map(p => blocks.findIndex(([a, b]) => p.start >= a && p.start < b));
@@ -2925,12 +2955,12 @@ function ckParse(text, index) {
     if (useBlocks) { [a, b] = blocks[bi[n]]; seg = text.slice(a, p.start) + ' ' + text.slice(p.nameEnd, b); }
     else if (backwards) { a = n ? pos[n - 1].nameEnd : 0; b = p.nameEnd; seg = text.slice(a, p.start); }
     else { a = p.start; b = n + 1 < pos.length ? pos[n + 1].start : text.length; seg = text.slice(p.nameEnd, b); }
-    const leg = ckReadLeg(p.player, text.slice(a, b).trim(), seg);
+    const leg = readLeg(p.player, text.slice(a, b).trim(), seg);
     if (backwards) {   // odds usually sit right under the name, before the next leg's line
       const lines = text.slice(p.nameEnd, n + 1 < pos.length ? pos[n + 1].start : text.length).split('\n');
-      const cut = lines.findIndex((l, i) => i && CK_STATS.some(([, re]) => re.test(' ' + l.toLowerCase() + ' ')));
+      const cut = lines.findIndex((l, i) => i && statRes.some(([, re]) => re.test(' ' + l.toLowerCase() + ' ')));
       const after = (cut > 0 ? lines.slice(0, cut) : lines).join(' ');
-      const om = ckReadLeg(null, after, after);
+      const om = readLeg(null, after, after);
       if (om.dec) { leg.dec = om.dec; leg.us = om.us; leg.raw = (leg.raw + ' ' + after.trim()).trim(); }
       else if (n && leg.dec) { leg.dec = leg.us = null; }
     }
@@ -3182,7 +3212,7 @@ function initCheckTab() {
   $('#ck-go').onclick = ckRun;
   $('#ck-clear').onclick = () => { $('#ck-text').value = ''; $('#ck-total').value = ''; $('#ck-view').innerHTML = ''; S.ck.graded = null; };
   $('#ck-slip').onclick = () => {
-    const legs = Slip.all();
+    const legs = Slip.all().filter(l => l.sport !== 'nfl');
     if (!legs.length) { $('#ck-view').innerHTML = '<p class="empty">Your slip is empty. Add legs from the Parlay Builder or a player page first.</p>'; return; }
     $('#ck-text').value = legs.map(l => `${l.name} ${l.side === 'under' ? 'under' : 'over'} ${l.line} ${CK_STAT_NAMES[l.stat] || l.stat}`).join('\n');
     ckRun();
@@ -3192,7 +3222,11 @@ function initCheckTab() {
 // ---------------------------------------------------------------- boot
 (async function boot() {
   const now = new Date(), y = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
-  $('#season-label').textContent = `${y}-${String(y + 1).slice(2)} NBA season · stats for smarter parlays`;
+  NBA_LABEL = `${y}-${String(y + 1).slice(2)} NBA season · stats for smarter parlays`;
+  $('#season-label').textContent = NBA_LABEL;
+  initNfl({ $, $$, esc, getJSON, loading, errBox, fmt1, ring, spark, american, chancePct, parlayVerdict, shareTicket, showTab, Slip, pool, pbClass, ckParse, ckOdds, openArticle, newsImg, newsKind, ago });
+  { let s = 'nba'; try { s = localStorage.getItem(SPORT_KEY) || 'nba'; } catch { } if (s === 'nfl' && !/^#(?!nfl-)\w/.test(location.hash)) showTab(location.hash.startsWith('#nfl-') ? location.hash.slice(1) : 'nfl-home'); }
+  document.documentElement.classList.remove('pre-nfl');
   loadHome();
   $('#team-grid').innerHTML = loading('Loading all 30 teams…');
   try { await loadTeams(); } catch (e) { $('#team-grid').innerHTML = errBox(e); return; }
@@ -3211,6 +3245,6 @@ function initCheckTab() {
   $('#ban-share').onclick = shareBanned;
   const fromHash = () => { const h = location.hash.slice(1); if (h && document.getElementById(`tab-${h}`)) showTab(h); };
   if (showSharedBanned()) showTab('banned');   // a friend's shared banned-list link
-  else fromHash();   // links from the Office page, e.g. /#injuries
+  else if (location.hash.length > 1) fromHash();   // links from the Office page, e.g. /#injuries
   window.addEventListener('hashchange', fromHash);
 })();

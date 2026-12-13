@@ -1,8 +1,16 @@
-// The Office: Courtside Edge HQ. Each agent works at a desk on an NBA court, in his team's jersey.
-import { AGENTS } from './agents.js';
+// The Office: Courtside Edge HQ. The NBA agents work at desks on a basketball court, the NFL agents on a football field,
+// each in his team's jersey. Switch with the Court / Field buttons (or ?sport=nfl).
+import { AGENTS, NFL_AGENTS } from './agents.js';
 import { fetchReportList } from './reports.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
+const ESPN_NFL = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl';
+let mode = (() => {
+  const q = new URLSearchParams(location.search).get('sport');
+  if (q) return q === 'nfl' ? 'nfl' : 'nba';
+  try { return localStorage.getItem('courtside-edge.sport') === 'nfl' ? 'nfl' : 'nba'; } catch { return 'nba'; }
+})();
+const team = () => mode === 'nfl' ? NFL_AGENTS : AGENTS;
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -21,8 +29,17 @@ const SPOTS = {
   magic: [630, 385],    // right wing, near side
 };
 const BOARD_SPOT = [800, 250];   // MJ's grudge board in the right paint
+// The football field: 100 yards between the goal lines (x 80 to 860), end zones either side.
+const SPOTS_NFL = {
+  montana: [150, 255],   // left end zone, next to the server rack
+  jimbrown: [320, 135], rice: [320, 390],
+  brady: [470, 262],     // the 50-yard line: the boss desk
+  manning: [620, 135], lt: [620, 390],
+  payton: [790, 390],
+};
+const BOARD_SPOT_NFL = [790, 140];   // Brady's playbook
 
-let selected = 'jordan';
+let selected = mode === 'nfl' ? 'brady' : 'jordan';
 const status = {};
 
 // ---------------------------------------------------------------- court
@@ -43,6 +60,38 @@ function courtLines() {
     <circle cx="470" cy="250" r="20" fill="none" stroke="#f5a524" stroke-width="4"/>
     <text x="470" y="485" text-anchor="middle" font-family="${FONT}" font-size="22" letter-spacing="6" fill="rgba(255,255,255,.55)">COURTSIDE EDGE HQ</text>
     <text x="470" y="30" text-anchor="middle" font-family="${FONT}" font-size="18" letter-spacing="6" fill="rgba(255,255,255,.35)">THE OFFICE</text>
+  </svg>`;
+}
+
+function fieldLines() {
+  const X = yd => 80 + yd * 7.8;
+  const stripes = Array.from({ length: 20 }, (_, i) => `<rect x="${X(i * 5)}" y="0" width="39.5" height="500" fill="${i % 2 ? '#2f7d3a' : '#2a7234'}"/>`).join('');
+  const lines = Array.from({ length: 21 }, (_, i) => `<line x1="${X(i * 5)}" y1="0" x2="${X(i * 5)}" y2="500" stroke="rgba(255,255,255,${i % 2 ? .45 : .85})" stroke-width="${i % 2 ? 2 : 3}"/>`).join('');
+  const hashes = Array.from({ length: 99 }, (_, i) => `<line x1="${X(i + 1)}" y1="186" x2="${X(i + 1)}" y2="196" stroke="#fff" stroke-width="1.5"/><line x1="${X(i + 1)}" y1="304" x2="${X(i + 1)}" y2="314" stroke="#fff" stroke-width="1.5"/>`).join('');
+  const nums = [10, 20, 30, 40, 50, 40, 30, 20, 10].map((n, i) => `<text x="${X((i + 1) * 10)}" y="70" text-anchor="middle" font-family="${FONT}" font-size="30" fill="rgba(255,255,255,.8)">${n}</text>
+    <text x="${X((i + 1) * 10)}" y="452" text-anchor="middle" font-family="${FONT}" font-size="30" fill="rgba(255,255,255,.8)" transform="rotate(180 ${X((i + 1) * 10)} 441)">${n}</text>`).join('');
+  return `<svg class="court-lines" viewBox="0 0 940 500" preserveAspectRatio="none">
+    ${stripes}
+    <rect x="0" y="0" width="80" height="500" fill="#173a6b"/><rect x="860" y="0" width="80" height="500" fill="#173a6b"/>
+    <text x="40" y="250" text-anchor="middle" dominant-baseline="middle" font-family="${FONT}" font-size="34" letter-spacing="8" fill="rgba(255,255,255,.75)" transform="rotate(-90 40 250)">COURTSIDE</text>
+    <text x="900" y="250" text-anchor="middle" dominant-baseline="middle" font-family="${FONT}" font-size="34" letter-spacing="8" fill="#f5a524" transform="rotate(90 900 250)">EDGE</text>
+    ${lines}${hashes}${nums}
+    <circle cx="470" cy="250" r="46" fill="rgba(255,255,255,.12)" stroke="rgba(255,255,255,.7)" stroke-width="3"/>
+    <text x="470" y="258" text-anchor="middle" font-family="${FONT}" font-size="20" fill="#fff">CE</text>
+    <rect x="2" y="2" width="936" height="496" fill="none" stroke="#fff" stroke-width="5"/>
+    <text x="470" y="490" text-anchor="middle" font-family="${FONT}" font-size="16" letter-spacing="6" fill="rgba(255,255,255,.5)">COURTSIDE EDGE HQ · NFL</text>
+  </svg>`;
+}
+
+function goalpostSVG(flip) {
+  return `<svg width="120" height="230" viewBox="0 0 120 230" style="${flip ? 'transform:scaleX(-1)' : ''}">
+    <rect x="52" y="150" width="16" height="72" rx="3" fill="#f2c230" stroke="#a37e12" stroke-width="1.5"/>
+    <rect x="44" y="214" width="32" height="12" rx="3" fill="#1d2a44"/>
+    <rect x="12" y="118" width="96" height="12" rx="3" fill="#f2c230" stroke="#a37e12" stroke-width="1.5"/>
+    <rect x="12" y="6" width="10" height="124" rx="3" fill="#f2c230" stroke="#a37e12" stroke-width="1.5"/>
+    <rect x="98" y="6" width="10" height="124" rx="3" fill="#f2c230" stroke="#a37e12" stroke-width="1.5"/>
+    <rect x="54" y="128" width="12" height="24" fill="#f2c230"/>
+    <path d="M17 7 l-5 -6 l10 0 z M103 7 l-5 -6 l10 0 z" fill="#e8590c"/>
   </svg>`;
 }
 
@@ -70,6 +119,7 @@ function face(a) {
     extra = `<path d="M58 44 Q60 61 75 62 Q90 61 92 44 Q88 56 75 57 Q62 56 58 44Z" fill="${dark}"/>`;
   }
   if (a.look === 'short') hair = hairCap(dark);
+  if (a.look === 'brown') hair = hairCap('#5a3a22');
   if (a.look === 'smile') { hair = hairCap(dark); mouth = `<path d="M66 46 Q75 58 84 46 Z" fill="#fff" stroke="#2a1a12" stroke-width="1.6"/>`; }
   if (a.look === 'blond') {
     hair = `<path d="M55 38 Q54 16 75 16 Q96 16 95 38 Q92 24 80 24 Q66 22 58 30Z" fill="#d9b15a"/>`;
@@ -79,6 +129,7 @@ function face(a) {
     <circle cx="68" cy="38" r="6.5" fill="rgba(170,215,255,.5)" stroke="#222" stroke-width="2"/>
     <circle cx="82" cy="38" r="6.5" fill="rgba(170,215,255,.5)" stroke="#222" stroke-width="2"/>` : '';
   if (a.look === 'goggles') hair = `<path d="M57 34 Q57 20 75 20 Q93 20 93 34 Q90 26 75 25 Q60 26 57 34Z" fill="${dark}"/>`;
+  if (a.kit === 'football') extra += `<rect x="62" y="43.5" width="10" height="2.6" rx=".8" fill="#111"/><rect x="78" y="43.5" width="10" height="2.6" rx=".8" fill="#111"/>`;   // eye black
   return `<circle cx="56" cy="41" r="4" fill="${s}"/><circle cx="94" cy="41" r="4" fill="${s}"/>
     <circle cx="75" cy="40" r="19" fill="${s}"/>${hair}${extra}
     <circle cx="68" cy="39" r="2" fill="#1a1a1a"/><circle cx="82" cy="39" r="2" fill="#1a1a1a"/>${mouth}${goggles}`;
@@ -87,6 +138,14 @@ function face(a) {
 // The jersey: a basketball tank top in team colours, wordmark and number on the front.
 function jersey(a, x = 0, y = 0) {
   const J = a.jersey;
+  if (a.kit === 'football') return `<g transform="translate(${x} ${y})">
+    <path d="M44 70 Q58 62 66 64 Q75 74 84 64 Q92 62 106 70 L115 98 L102 103 L100 150 L50 150 L48 103 L35 98 Z"
+      fill="${J.body}" stroke="${J.trim}" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M66 64 L75 75 L84 64" fill="none" stroke="${J.trim}" stroke-width="3"/>
+    <path d="M38 89 L47 86 M103 86 L112 89" stroke="${J.trim}" stroke-width="4"/>
+    <text x="75" y="90" text-anchor="middle" font-family="${FONT}" font-size="${J.word.length > 6 ? 7 : 8.5}" letter-spacing=".5" fill="${J.number}">${J.word}</text>
+    <text x="75" y="128" text-anchor="middle" font-family="${FONT}" font-size="32" fill="${J.number}" stroke="${J.trim}" stroke-width="1.2" paint-order="stroke">${a.num}</text>
+  </g>`;
   return `<g transform="translate(${x} ${y})">
     <path d="M50 70 Q55 64 62 64 Q75 80 88 64 Q95 64 100 70 L104 88 Q99 92 99 100 L99 150 L51 150 L51 100 Q51 92 46 88 Z"
       fill="${J.body}" stroke="${J.trim}" stroke-width="2.5" stroke-linejoin="round"/>
@@ -109,6 +168,19 @@ function screen(id) {
     magic: ['#ef4d4d', '#f5a524', '#ef4d4d', '#2fbf71'].map((c, i) => `<circle cx="137" cy="${95 + i * 7}" r="2.2" fill="${c}"/>
       <rect x="142" y="${93.5 + i * 7}" width="${34 - (i % 2) * 8}" height="3" fill="#8b98a9"/>`).join('')
       + `<text x="168" y="95" font-size="6" font-weight="700" fill="#ff8080">+</text>`,
+    // NFL
+    brady: `<text x="134" y="96" font-family="${FONT}" font-size="7" fill="#f5a524">WEEK'S SLATE</text>
+      ${[0, 1, 2, 3].map(i => `<rect x="134" y="${100 + i * 5}" width="${40 - i * 6}" height="2.5" fill="#8b98a9"/><circle cx="180" cy="${101 + i * 5}" r="1.6" fill="${i === 2 ? '#ef4d4d' : '#2fbf71'}"/>`).join('')}`,
+    manning: `<text x="134" y="95" font-family="${FONT}" font-size="6.5" fill="#ffcf70">OMAHA!</text>`
+      + ['#2fbf71', '#2fbf71', '#ef4d4d', '#2fbf71'].map((c, i) => `<rect x="134" y="${98 + i * 5}" width="34" height="3" fill="#4b5a6e"/><text x="171" y="${101 + i * 5}" font-size="5" fill="${c}">${c === '#ef4d4d' ? '✗' : '✓'}</text>`).join(''),
+    rice: [60, 85, 40, 110, 75, 95].map((h, i) => `<rect x="${135 + i * 8}" y="${118 - h / 6}" width="6" height="${h / 6}" fill="${h > 70 ? '#2fbf71' : '#ef4d4d'}"/>`).join('')
+      + `<line x1="133" y1="106.5" x2="183" y2="106.5" stroke="#ffcf70" stroke-dasharray="2 2"/>`,
+    jimbrown: ['QB', 'RB', 'WR', 'TE'].map((p, i) => `<text x="${136 + i * 12}" y="95" font-size="5" font-weight="700" fill="#ffcf70">${p}</text>
+      ${[0, 1, 2].map(r => `<rect x="${134 + i * 12}" y="${98 + r * 6}" width="10" height="4" rx="1" fill="${r === 0 ? '#ffcf3f' : '#4b5a6e'}"/>`).join('')}`).join(''),
+    lt: `<rect x="133" y="89" width="50" height="30" fill="#1f6b35"/>${[0, 1, 2, 3].map(i => `<text x="${139 + i * 11}" y="101" font-size="7" font-weight="700" fill="#fff">O</text><text x="${139 + i * 11}" y="114" font-size="7" font-weight="700" fill="#ffcf70">X</text>`).join('')}`,
+    payton: ['#ef4d4d', '#ef4d4d', '#f5a524', '#2fbf71'].map((c, i) => `<circle cx="137" cy="${95 + i * 7}" r="2.2" fill="${c}"/>
+      <rect x="142" y="${93.5 + i * 7}" width="${34 - (i % 2) * 8}" height="3" fill="#8b98a9"/>`).join('')
+      + `<text x="168" y="95" font-size="6" font-weight="700" fill="#ff8080">+</text>`,
   };
   return `<g class="screen">${g[id] || ''}</g>`;
 }
@@ -128,7 +200,7 @@ function agentSVG(a) {
   const monitor = servers ? '' : `<rect x="152" y="118" width="7" height="18" fill="#30343c"/>
     <rect x="141" y="132" width="29" height="4" rx="2" fill="#30343c"/>
     <rect x="129" y="84" width="58" height="38" rx="3" fill="#0b0f15" stroke="#4a4f59" stroke-width="2.5"/>${screen(a.id)}`;
-  const trophies = boss ? [0, 1, 2, 3, 4, 5].map(i => `<g transform="translate(${8 + i * 5.2} 121)">
+  const trophies = boss ? Array.from({ length: a.rings || 6 }, (_, i) => `<g transform="translate(${(a.rings > 6 ? 5 : 8) + i * (a.rings > 6 ? 4.7 : 5.2)} 121)">
       <path d="M0 0 H4.4 V3 Q4.4 6 2.2 6 Q0 6 0 3Z" fill="#f2c94c"/><rect x="1.6" y="6" width="1.2" height="3" fill="#d4a72c"/><rect x="0.4" y="9" width="3.6" height="2" fill="#a67c1b"/></g>`).join('') : '';
   const deskW = servers ? 132 : 184;
   return `<svg width="192" height="205" viewBox="0 0 192 205">
@@ -154,7 +226,33 @@ function station(x, y, inner, cls = '', id = '') {
     <div class="spot"></div><div class="ring"></div><div class="upright">${inner}</div></div>`;
 }
 
+function buildField() {
+  const wk = status.week;
+  const board = `<div class="board playbook">
+      <div class="board-title">BRADY'S PLAYBOOK</div>
+      <svg viewBox="0 0 160 70" width="100%" height="70"><g font-family="${FONT}" font-size="13" font-weight="700">
+        ${[20, 50, 80, 110, 140].map(x => `<text x="${x}" y="22" text-anchor="middle" fill="#1d4ed8">O</text>`).join('')}
+        ${[35, 65, 95, 125].map(x => `<text x="${x}" y="58" text-anchor="middle" fill="#c81e1e">X</text>`).join('')}</g>
+        <path d="M20 26 Q22 44 52 40 M140 26 Q150 50 118 52" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="3 2" marker-end="url(#arr)"/>
+        <defs><marker id="arr" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6z" fill="#1d4ed8"/></marker></defs></svg>
+      <div class="board-count">${wk ? `${esc(wk.label)} · ${wk.games} games` : 'Loading the week…'}</div>
+    </div><div class="board-legs"><span></span><span></span></div>`;
+  $('#court').innerHTML = fieldLines()
+    + station(20, 250, goalpostSVG(false), 'hoop')
+    + station(920, 250, goalpostSVG(true), 'hoop')
+    + station(BOARD_SPOT_NFL[0], BOARD_SPOT_NFL[1], board, 'board-st')
+    + NFL_AGENTS.map(a => station(SPOTS_NFL[a.id][0], SPOTS_NFL[a.id][1],
+      `<div class="bubble" data-bubble="${a.id}">…</div>${agentSVG(a)}`, `agent ${a.id === selected ? 'selected' : ''}`, a.id)).join('');
+  NFL_AGENTS.forEach(a => $(`.station[data-agent="${a.id}"]`).style.setProperty('--ring', a.jersey.body === '#FFFFFF' ? a.jersey.number : a.jersey.body));
+  $$('.station.agent .upright').forEach(u => u.onclick = () => select(u.parentElement.dataset.agent));
+  $('.board-st .upright').onclick = () => { location.href = '/#nfl-parlay'; };
+  $('.board-st .upright').title = 'Open the NFL Parlay Builder';
+  paintStatus();
+}
+
 function buildCourt() {
+  $('#court').classList.toggle('field', mode === 'nfl');
+  if (mode === 'nfl') return buildField();
   const banned = JSON.parse(localStorage.getItem('courtside-edge.banned.v1') || '[]');
   const active = banned.filter(b => !b.redeemedAt);
   const board = `<div class="board">
@@ -182,12 +280,14 @@ function select(id) {
   renderPanel();
 }
 
-const TAB_NAMES = { teams: 'Teams & Rosters', player: 'Player Form', h2h: 'Head-to-Head', injuries: 'Injury Report', banned: 'Banned List' };
+const TAB_NAMES = { teams: 'Teams & Rosters', player: 'Player Form', h2h: 'Head-to-Head', injuries: 'Injury Report', banned: 'Banned List',
+  'nfl-parlay': 'NFL Parlay Builder', 'nfl-check': 'NFL Check My Parlay', 'nfl-player': 'NFL Player Form', 'nfl-teams': 'NFL Teams & Rosters',
+  'nfl-game': "This Week's Games", 'nfl-injuries': 'NFL Injury Report' };
 
 function renderPanel() {
-  const a = AGENTS.find(x => x.id === selected);
+  const a = team().find(x => x.id === selected);
   const st = status[a.id] || {};
-  const jc = a.jersey.body === '#0b0b0b' ? '#3a0d12' : a.jersey.body;
+  const jc = a.jersey.body === '#0b0b0b' ? '#3a0d12' : a.jersey.body === '#FFFFFF' ? a.jersey.number : a.jersey.body;
   $('#panel').style.setProperty('--jc', jc);
   $('#panel').innerHTML = `
     <div class="ap-head">
@@ -209,15 +309,45 @@ function renderPanel() {
 }
 
 function renderStrip() {
-  $('#strip').innerHTML = AGENTS.map(a => `<button class="strip-btn ${a.id === selected ? 'on' : ''}" data-agent="${a.id}"
-      style="--jc:${a.jersey.body === '#0b0b0b' ? a.jersey.number : a.jersey.body}">
+  $('#strip').innerHTML = team().map(a => `<button class="strip-btn ${a.id === selected ? 'on' : ''}" data-agent="${a.id}"
+      style="--jc:${a.jersey.body === '#0b0b0b' || a.jersey.body === '#FFFFFF' ? a.jersey.number : a.jersey.body}">
       <svg width="34" height="40" viewBox="40 58 70 96">${jersey(a)}</svg>
       <div><div class="sn">${esc(lastName(a.name))}</div><div class="st">${esc(a.title.split('·')[0].trim())}</div></div></button>`).join('');
   $$('.strip-btn').forEach(b => b.onclick = () => select(b.dataset.agent));
 }
 
 // ---------------------------------------------------------------- live status
+async function loadStatusNfl() {
+  const checks = {};
+  const ok = (k, p) => p.then(d => { checks[k] = true; return d; }).catch(() => { checks[k] = false; return null; });
+  const [teams, sb, inj, il] = await Promise.all([
+    ok('teams', getJSON(`${ESPN_NFL}/teams`)), ok('scoreboard', getJSON(`${ESPN_NFL}/scoreboard`)), ok('injuries', getJSON(`${ESPN_NFL}/injuries`)),
+    ok('islandluck', getJSON('https://eu.offering-api.kambicdn.com/offering/v2018/islandluck/listView/american_football/nfl/all/all/matches.json?lang=en_US&market=BS&client_id=200&channel_id=1&useCombined=true')),
+  ]);
+  const games = sb?.events || [], live = games.filter(e => e.status?.type?.state === 'in').length, left = games.filter(e => e.status?.type?.state === 'pre').length;
+  const label = sb?.week?.text || (sb?.week?.number ? `Week ${sb.week.number}` : 'This week');
+  status.week = sb ? { label, games: games.length } : null;
+  status.brady = { bubble: games.length ? `${label}: ${games.length} games` : 'Bye week for the league',
+    detail: games.length ? `<b>${esc(label)}:</b> ${games.map(e => esc(e.shortName)).join(' · ')}<br>${live ? `${live} in progress · ` : ''}${left} still to kick off.` : 'No games on the schedule this week.' };
+  status.manning = { bubble: 'Reading slips pre-snap', detail: 'Paste any NFL slip on <b>Check My Parlay</b> and Peyton grades every leg: form, matchup, injuries and price.' };
+  status.rice = { bubble: 'Running the route tree', detail: 'Pick a player on <b>Player Form</b> for every game this season, every stat, and how often he clears a line.' };
+  const nT = teams?.sports?.[0]?.leagues?.[0]?.teams?.length;
+  status.jimbrown = nT ? { bubble: `${nT} teams, ${nT} depth charts`, detail: `Tracking all <b>${nT}</b> NFL rosters: offense, defense, special teams, injured reserve and practice squad, with depth-chart starters ★.` }
+    : { bubble: 'Can\'t reach ESPN', detail: 'The ESPN teams feed isn\'t answering right now.', warn: true };
+  status.lt = { bubble: live ? `${live} game${live > 1 ? 's' : ''} live now` : `${left} matchups to scout`, detail: `Open <b>This Week's Games</b> for every matchup: team comparison, defense ranks vs the pass and the run, and each player's last 5.` };
+  const rows = (inj?.injuries || []).flatMap(t => t.injuries || []).filter(i => !/^active$/i.test(i.status || ''));
+  const cnt = re => rows.filter(i => re.test(i.status || '')).length;
+  status.payton = inj ? { bubble: `${cnt(/^out/i)} out · ${cnt(/^quest/i)} questionable`, detail: `Every team's list: Out <b>${cnt(/^out/i)}</b> · Doubtful <b>${cnt(/^doubt/i)}</b> · Questionable <b>${cnt(/^quest/i)}</b> · Injured Reserve <b>${cnt(/reserve/i)}</b>.` }
+    : { bubble: 'Injury feed down', detail: 'ESPN\'s injury feed isn\'t answering.', warn: true };
+  const n = Object.values(checks).filter(Boolean).length, total = Object.keys(checks).length;
+  status.montana = { bubble: n === total ? 'All feeds healthy ✓' : `⚠ ${total - n} feed${total - n > 1 ? 's' : ''} down`, warn: n !== total,
+    detail: `<b>Data checks (${n}/${total} passing):</b><br>${[['teams', 'ESPN teams & rosters'], ['scoreboard', 'ESPN NFL scoreboard'], ['injuries', 'ESPN NFL injuries'], ['islandluck', `Island Luck NFL odds${il ? ` (${(il.events || []).length} games)` : ''}`]]
+      .map(([k, l]) => `${checks[k] ? '✅' : '⚠️'} ${l}`).join('<br>')}` };
+  if (mode === 'nfl') { buildCourt(); renderPanel(); }
+}
+
 async function loadStatus() {
+  if (mode === 'nfl') return loadStatusNfl();
   const checks = {};
   const [teams, scoreboard, reports] = await Promise.all([
     getJSON(`${ESPN}/teams`).then(d => { checks.espnTeams = true; return d.sports[0].leagues[0].teams; }).catch(() => { checks.espnTeams = false; return null; }),
@@ -285,6 +415,18 @@ function fit() {
 function tick() {
   $('#clock').textContent = new Date().toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', minute: '2-digit' }) + ' ET';
 }
+
+function setMode(m) {
+  mode = m;
+  selected = m === 'nfl' ? 'brady' : 'jordan';
+  $$('.office-switch button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  $('.brand-sub').textContent = m === 'nfl' ? 'Courtside Edge HQ · the NFL agents on the field' : 'Courtside Edge HQ · the agents on the floor';
+  const u = new URL(location.href); u.searchParams.set('sport', m); history.replaceState(null, '', u);
+  buildCourt(); renderStrip(); renderPanel(); loadStatus();
+}
+$$('.office-switch button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+$$('.office-switch button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+if (mode === 'nfl') $('.brand-sub').textContent = 'Courtside Edge HQ · the NFL agents on the field';
 
 buildCourt();
 renderStrip();
