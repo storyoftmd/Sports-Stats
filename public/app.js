@@ -3,6 +3,7 @@
 import { fetchReportList } from './reports.js';
 import { initOdds } from './odds.js';
 import { initNfl, nflOnTab, nflSlip } from './nfl.js';
+import { mlLoad, mlRender } from './moneyline.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
 // Depth charts + game logs. (site.web.api.espn.com has the same data but refuses requests from Cloudflare.)
@@ -2581,6 +2582,16 @@ async function pbLoad() {
   const games = (S.pb.slate || []).filter(ev => S.pb.games.has(String(ev.id)));
   if (!games.length) { view.innerHTML = '<p class="empty">Pick at least one game.</p>'; return; }
   const run = (S.pb.run = (S.pb.run || 0) + 1);
+  if (S.pb.cat === 'ML') {   // moneylines: one summary per game, no game logs needed
+    view.innerHTML = loading('Reading each matchup, injuries and Island Luck\'s moneylines…');
+    try {
+      const ml = await mlLoad({ sport: 'nba', events: games, getJSON, pool });
+      if (run !== S.pb.run) return;
+      S.pb.ml = ml; S.pb.mlKey = pbGamesKey();
+      renderPb();
+    } catch (e) { if (run === S.pb.run) view.innerHTML = errBox(e); }
+    return;
+  }
   view.innerHTML = loading('Loading rosters and team defenses…');
   try {
     const teams = games.flatMap(ev => {
@@ -2698,9 +2709,21 @@ function pbBuild(cat, minRating, nLegs) {
   return { parlays, nCandidates: legs.length, maxLegs, shrunk: nLegs < asked ? nLegs : 0 };
 }
 
+const pbGamesKey = () => [...(S.pb.games || [])].sort().join();
 function renderPb() {
   const view = $('#pb-view');
-  if (!S.pb.data) return;
+  if (S.pb.cat === 'ML') {
+    if (!S.pb.ml || S.pb.mlKey !== pbGamesKey()) { pbLoad(); return; }
+    const d = S.pb.days?.[S.pb.day];
+    mlRender(view, S.pb.ml, { rating: S.pb.rating, legs: S.pb.legs, title: d?.label === 'Today' ? 'Tonight' : (d?.long || 'NBA'), sportName: 'NBA' },
+      { esc, ring, american, chancePct, parlayVerdict, shareTicket });
+    view.querySelector('[data-ml-refresh]')?.addEventListener('click', () => { S.pb.ml = null; pbLoad(); });
+    return;
+  }
+  if (!S.pb.data) {
+    if (view.querySelector('.ml-leg, .ml-all')) view.innerHTML = '<p class="empty">Tap Build parlays for player props with these games.</p>';
+    return;
+  }
   const { cat, rating, legs: nLegs } = S.pb;
   const { parlays, nCandidates, maxLegs, shrunk } = pbBuild(cat, rating, nLegs);
   const dayName = S.pb.days?.[S.pb.day]?.label === 'Today' ? 'tonight' : `on ${S.pb.days?.[S.pb.day]?.long || 'that day'}`;
@@ -2802,7 +2825,7 @@ function pbPickDay(i) {
   S.pb.slate = S.pb.days[i].games;
   S.pb.games = new Set(S.pb.slate.filter(ev => ev.competitions[0].status?.type?.state !== 'post').map(ev => String(ev.id)));
   if (!S.pb.games.size) S.pb.games = new Set(S.pb.slate.map(ev => String(ev.id)));
-  if (S.pb.data) { S.pb.data = null; $('#pb-view').innerHTML = `<p class="empty">Tap Build parlays for ${esc(S.pb.days[i].long)}.</p>`; }
+  if (S.pb.data || S.pb.ml) { S.pb.data = null; S.pb.ml = null; $('#pb-view').innerHTML = `<p class="empty">Tap Build parlays for ${esc(S.pb.days[i].long)}.</p>`; }
 }
 
 async function renderPbGames() {
@@ -2848,6 +2871,8 @@ function initPbTab() {
     renderPb();
   });
   seg('#pb-cat', 'cat', String);
+  // Moneyline favorites rarely rate above 85: switching to it moves a high rating down to 60.
+  $('#pb-cat [data-v="ML"]').addEventListener('click', () => { if (S.pb.rating > 65) { $('#pb-rating').value = 60; $('#pb-rating').dispatchEvent(new Event('input')); } }, true);
   // Legs: 2 to 16 (some books allow 16-leg parlays).
   const legSel = $('#pb-legs-n');
   legSel.innerHTML = Array.from({ length: PB_MAX_LEGS - 1 }, (_, i) => i + 2).map(n => `<option value="${n}" ${n === S.pb.legs ? 'selected' : ''}>${n} legs</option>`).join('');
