@@ -2,8 +2,10 @@
 // serve.ps1 on this computer, or the Cloudflare Functions in /functions when hosted.
 import { fetchReportList } from './reports.js';
 import { initOdds } from './odds.js';
-import { initNfl, nflOnTab, nflSlip } from './nfl.js';
+import { initNfl, nflOnTab, nflSlip, nflGrade } from './nfl.js';
 import { mlLoad, mlRender } from './moneyline.js';
+import { breakdownHTML, factsHTML, commonFacts } from './casefile.js';
+import { initSheets, followBtn, renderSheets } from './sheets.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
 // Depth charts + game logs. (site.web.api.espn.com has the same data but refuses requests from Cloudflare.)
@@ -51,7 +53,7 @@ const officeNote = (key, value) => { try { localStorage.setItem(`courtside-edge.
 // ---------------------------------------------------------------- tabs
 // NBA / NFL switch. Each sport has its own tabs; the Odds Calculator is shared.
 const SPORT_KEY = 'courtside-edge.sport';
-const SHARED_TABS = ['odds'];
+const SHARED_TABS = ['odds', 'sheets'];
 let sport = 'nba', NBA_LABEL = 'NBA stats for smarter parlays';
 const BNAV = { nba: ['home', 'game', 'parlay', 'check'], nfl: ['nfl-home', 'nfl-game', 'nfl-parlay', 'nfl-check'] };
 function buildSheet() {
@@ -85,6 +87,7 @@ function showTab(name) {
   if (name === 'picks') initPicksTab();
   if (name === 'pvt' && S.pvt) renderPvtGames();
   if (name === 'parlay' && S.pb) renderPbGames();
+  if (name === 'sheets') renderSheets();
   if ((name === 'home' || name === 'game') && Date.now() - (S.homeAt || 0) > HOME_REFRESH_MS) loadHome();
   // Phones: bottom bar (one of its four tabs, or More for the rest) and the More sheet.
   const inBar = $$('#bnav [data-tab]').some(b => b.dataset.tab === name);
@@ -2560,18 +2563,24 @@ function pbLines(pl, stat, games, factor, ilLines) {
   for (const line of lines) {
     // Shown hit counts are his real games; the rating uses the same games adjusted for tonight's opponent.
     const r5 = pbRate(l5, f, line, 1), r10 = pbRate(l10, f, line, 1), rs = pbRate(season, f, line, 1);
+    // Each step is recorded (with the running chance after it) for the "What moved the rating" breakdown.
+    const base = 0.25 * r5.p + 0.35 * r10.p + 0.4 * rs.p;
+    const steps = [{ k: 'hit', after: base }];
     let p = 0.25 * pbRate(l5, f, line, factor).p + 0.35 * pbRate(l10, f, line, factor).p + 0.4 * pbRate(season, f, line, factor).p;
-    if (l5min < 0.85 * smin) p -= 0.05;          // minutes dropping lately
-    if (pl.risk) p *= 0.88;                       // listed day-to-day / questionable
+    if (factor !== 1) steps.push({ k: 'opp', after: p, factor });
+    if (l5min < 0.85 * smin) { p -= 0.05; steps.push({ k: 'min', after: p, l5min, smin }); }   // minutes dropping lately
+    if (pl.risk) { p *= 0.88; steps.push({ k: 'inj', after: p }); }                           // listed day-to-day / questionable
     const pModel = Math.max(0.01, Math.min(0.97, p));
+    if (pModel !== p) steps.push({ k: 'cap', after: pModel });
     let il = null;
     if (ilLines) {
       const o = ilLines[line], implied = 1 / o.dec, fair = Math.min(0.99, implied / IL_MARGIN);
       p = 0.5 * pModel + 0.5 * fair;
       il = { ...o, implied, fair, edge: pModel - implied };
+      steps.push({ k: 'il', after: p, fair, us: o.us });
     }
     const rating = Math.max(1, Math.min(97, Math.round(p * 100)));
-    out.push({ line, rating, p: rating / 100, pModel, il, r5, r10, rs, seasonAvg, l5avg: avg(l5, f) });
+    out.push({ line, rating, p: rating / 100, pModel, il, r5, r10, rs, seasonAvg, l5avg: avg(l5, f), steps });
   }
   return out;
 }
@@ -2709,6 +2718,44 @@ function pbBuild(cat, minRating, nLegs) {
   return { parlays, nCandidates: legs.length, maxLegs, shrunk: nLegs < asked ? nLegs : 0 };
 }
 
+// The case file behind one NBA leg: what moved its rating, and the facts for and against it.
+function pbCase(l) {
+  const x = l.x, f = STAT_DEFS[l.stat], g = x.games, line = l.line, nT = S.pb.nTeams || 30;
+  const pct = v => `${Math.round(v * 100)}%`, rec = r => `${r.hits}/${r.n}`;
+  const label = s => ({
+    hit: `His hit rate over ${line}: last 5 ${rec(l.r5)}, last 10 ${rec(l.r10)}, season ${rec(l.rs)} <span class="muted">(weighted 25 / 35 / 40)</span>`,
+    opp: `${esc(x.opp.abbr)}'s defense${x.oppRank ? `: allows the ${x.oppRank <= nT / 2 ? `${ord(x.oppRank)} most` : `${ord(nT + 1 - x.oppRank)} fewest`} points` : ''}`,
+    min: `Minutes down lately: ${fmt1(s.l5min)} a game in the last 5 vs ${fmt1(s.smin)} on the season`,
+    inj: `Listed ${esc(x.p.injury || 'day-to-day')}: might sit or play less`,
+    cap: 'Capped: nothing is a lock',
+    il: `Island Luck's price ${esc(s.us || '')} (${pct(s.fair)} once the book's margin is taken out) counts for half`,
+  }[s.k]);
+  const facts = commonFacts({ line, vals: g.map(f), avgS: l.seasonAvg, avg5: l.l5avg, home: x.p.t.home,
+    homeVals: g.filter(q => q.atVs !== '@').map(f), awayVals: g.filter(q => q.atVs === '@').map(f),
+    vsVals: g.filter(q => q.oppId === String(x.p.t.opp)).map(f), oppAbbr: esc(x.opp.abbr),
+    restDays: g[0] ? (new Date(x.ev.date) - g[0].date) / 864e5 : null,
+    restNote: d => d < 1.6 ? { tone: 'bad', text: 'second night of a back-to-back: tired legs and sometimes fewer minutes.' }
+      : d >= 3.5 ? { tone: 'even', text: `${Math.floor(d)} days since his last game: well rested.` } : null,
+    il: l.il, pModel: l.pModel });
+  // Minutes and shots: volume drives everything.
+  const m5 = avg(g.slice(0, 5), q => q.min), ms = avg(g, q => q.min);
+  facts.splice(1, 0, { tone: m5 > ms * 1.05 ? 'good' : m5 < ms * 0.9 ? 'bad' : 'even',
+    html: `<b>Minutes:</b> ${fmt1(m5)} a game over the last 5 vs ${fmt1(ms)} on the season${m5 > ms * 1.05 ? ': a bigger role lately.' : m5 < ms * 0.9 ? ': playing less lately.' : '.'}` });
+  if (['PTS', 'PRA', 'PR', 'PA', '3PM'].includes(l.stat)) {
+    const k = l.stat === '3PM' ? 'tpa' : 'fga', w = l.stat === '3PM' ? 'three-point attempts' : 'shots';
+    const a5 = avg(g.slice(0, 5), q => q[k]), as = avg(g, q => q[k]);
+    facts.splice(2, 0, { tone: a5 > as * 1.08 ? 'good' : a5 < as * 0.9 ? 'bad' : 'even', html: `<b>Shots:</b> ${fmt1(a5)} ${w} a game over the last 5 vs ${fmt1(as)} on the season.` });
+  }
+  // Teammates out: their minutes and shots have to go somewhere.
+  const outs = (S.rosters[x.p.t.id]?.players || []).filter(q => q.id !== x.p.id && /^(out|doubt)/i.test(q.injury || ''));
+  const keyOut = outs.filter(q => q.startedLast || q.depthStarter);
+  if (outs.length) facts.push({ tone: keyOut.length ? 'good' : 'even',
+    html: `<b>${esc(x.team.abbr)} missing:</b> ${outs.slice(0, 5).map(q => `${esc(q.name)}${q.startedLast || q.depthStarter ? ' <b>(starter)</b>' : ''}`).join(', ')}.`
+      + (keyOut.length ? ' More minutes and shots to go around.' : '') });
+  if (x.p.risk) facts.push({ tone: 'bad', html: `<b>His status:</b> listed ${esc(x.p.injury)}. Check he's playing before tip-off.` });
+  return breakdownHTML(l.steps, label, l.rating) + factsHTML(facts);
+}
+
 const pbGamesKey = () => [...(S.pb.games || [])].sort().join();
 function renderPb() {
   const view = $('#pb-view');
@@ -2734,7 +2781,7 @@ function renderPb() {
     const nT = S.pb.nTeams || 30;
     const oppNote = (l.stat === 'PTS' || l.stat === 'PRA') && x.oppRank
       ? `· <span class="muted">${esc(x.opp.abbr)} allows the ${x.oppRank <= nT / 2 ? `${ord(x.oppRank)} most` : `${ord(nT + 1 - x.oppRank)} fewest`} points</span>` : '';
-    return `<div class="tk-leg">
+    return `<details class="tk-leg-d"><summary class="tk-leg">
       ${avatar(x.p.id, x.p.name)}
       <div class="tk-main"><div class="tk-name"><b>${esc(x.p.name)}</b> <span class="muted">${esc(x.team.abbr)} ${x.p.t.home ? 'vs' : '@'} ${esc(x.opp.abbr)} · ${esc(x.p.pos || '')}</span>
         ${x.p.risk ? injBadge(x.p.injury) : ''} ${banMark(x.p.id, x.p.name)}</div>
@@ -2744,8 +2791,9 @@ function renderPb() {
             <span class="${l.il.edge >= 0.03 ? 'pb-edge-good' : l.il.edge <= -0.05 ? 'pb-edge-bad' : ''}">edge ${l.il.edge >= 0 ? '+' : ''}${Math.round(l.il.edge * 100)}</span></div>`
         : `<div class="pb-line">Over <b>${l.line}</b> ${esc(l.stat)} <span class="muted">(${Math.ceil(l.line)}+)</span> · est. ${american(1 / l.p)}</div>`}
         <div class="muted pb-why">Last 5 ${l.r5.hits}/${l.r5.n} · last 10 ${l.r10.hits}/${l.r10.n} · season ${l.rs.hits}/${l.rs.n} · avg ${fmt1(l.seasonAvg)} (last 5: ${fmt1(l.l5avg)}) ${oppNote}</div>
-        ${spark(x.games, f, l.line, 'over')}</div>
-      ${ring(l.rating)}</div>`;
+        ${spark(x.games, f, l.line, 'over')}
+        <div class="ml-tap">Why this leg? <span aria-hidden="true">▾</span></div></div>
+      ${ring(l.rating)}</summary><div class="pb-case">${pbCase(l)}</div></details>`;
   };
   const dayTitle = dayName === 'tonight' ? 'Tonight' : (S.pb.days?.[S.pb.day]?.long || 'That day');
   const card = (pz, i) => {
@@ -2767,7 +2815,11 @@ function renderPb() {
       <div class="tk-notes muted">
         ${pz.ilDec ? `${games.length < pz.legs.length ? '<div>Same-game legs: Island Luck prices the combined slip itself, often a little lower than this.</div>' : ''}
           <div>Open on Island Luck: ${ilLinks}</div>` : '<div>Fair odds from the ratings, with no sportsbook margin: your book will pay less.</div>'}</div>
-      <div class="tk-actions"><button class="btn ghost sm" data-pb-slip="${i}">Add to slip</button><button class="btn ghost sm" data-pb-share="${i}">Share</button></div></div>`;
+      <div class="tk-actions">${followBtn({ sport: 'nba', type: 'props', title: dayTitle, label: `${PB_CAT_NAMES[cat]} · rating ${rating}+`, setting: rating,
+          chance: pz.chance, dec, src: pz.ilDec ? 'Island Luck odds' : 'Fair odds',
+          legs: pz.legs.map(l => ({ kind: 'prop', pid: l.x.p.id, name: l.x.p.name, team: l.x.team.abbr, opp: l.x.opp.abbr, home: l.x.p.t.home, stat: l.stat, statName: l.stat,
+            line: l.line, side: 'over', ev: String(l.x.ev.id), date: l.x.ev.date, rating: l.rating, dec: l.il?.dec || 1 / l.p, us: l.il?.us || '' })) })}
+        <button class="btn ghost sm" data-pb-slip="${i}">Add to slip</button><button class="btn ghost sm" data-pb-share="${i}">Share</button></div></div>`;
   };
   // Island Luck status + on/off switch.
   const il = S.pb.il, useIL = pbUseIL();
@@ -3249,6 +3301,11 @@ function initCheckTab() {
   const now = new Date(), y = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
   NBA_LABEL = `${y}-${String(y + 1).slice(2)} NBA season · stats for smarter parlays`;
   $('#season-label').textContent = NBA_LABEL;
+  // My Sheets: followed parlays, graded from ESPN after the games (props from game logs, moneylines from final scores).
+  initSheets({ $, $$, esc, getJSON, pool, chancePct, showTab, graders: {
+    nba: async l => { const g = parseGamelog(await getJSON(`${ESPN_WEB}/common/v3/sports/basketball/nba/athletes/${l.pid}/gamelog`)).find(x => String(x.id) === String(l.ev));
+      return g && g.min > 0 ? STAT_DEFS[l.stat](g) : null; },
+    nfl: l => nflGrade(l) } });
   initNfl({ $, $$, esc, getJSON, loading, errBox, fmt1, ring, spark, american, chancePct, parlayVerdict, shareTicket, showTab, Slip, pool, pbClass, ckParse, ckOdds, openArticle, newsImg, newsKind, ago });
   { let s = 'nba'; try { s = localStorage.getItem(SPORT_KEY) || 'nba'; } catch { } if (s === 'nfl' && !/^#(?!nfl-)\w/.test(location.hash)) showTab(location.hash.startsWith('#nfl-') ? location.hash.slice(1) : 'nfl-home'); }
   document.documentElement.classList.remove('pre-nfl');
