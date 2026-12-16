@@ -6,7 +6,9 @@
 //      rest (back-to-backs, short weeks, byes), key injuries (team leaders out) and home advantage.
 // Every pick carries its reasons, shown when the game is tapped.
 
-const KAMBI = 'https://eu.offering-api.kambicdn.com/offering/v2018/islandluck';
+import { followBtn } from './sheets.js';
+
+const KAMBI ='https://eu.offering-api.kambicdn.com/offering/v2018/islandluck';
 const KQ = 'lang=en_US&market=BS&client_id=200&channel_id=1&useCombined=true';
 const CFG = {
   nba: { espn: 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba', kambi: 'basketball/nba', homeAdv: 0.12, marginK: 0.012, star: 0.28,
@@ -253,7 +255,11 @@ export function mlRender(view, data, opts, h) {
       <div class="tk-stats"><div><span>${pz.ilDec ? 'Island Luck odds' : 'Fair odds'}</span><b>${h.american(dec)}</b></div><div><span>$10 pays</span><b>$${(10 * dec).toFixed(2)}</b></div>
         <div><span>Weakest leg</span><b>${Math.min(...pz.legs.map(l => l.rating))}</b></div></div>
       <div class="tk-notes muted">${pz.ilDec ? `<div>Open on Island Luck: ${links}</div>` : '<div>Fair odds from our chances, with no sportsbook margin: your book will pay less.</div>'}</div>
-      <div class="tk-actions"><button class="btn ghost sm" data-ml-share="${i}">Share</button></div></div>`;
+      <div class="tk-actions">${followBtn({ sport: data.sport, type: 'ml', title, label: `Moneyline · rating ${rating}+`, setting: rating, chance: pz.chance, dec,
+          src: pz.ilDec ? 'Island Luck odds' : 'Fair odds',
+          legs: pz.legs.map(l => ({ kind: 'ml', teamId: l.T.id, name: l.T.name, team: l.T.abbr, opp: l.O.abbr, home: l.T.home, ev: String(l.g.ev.id), date: l.g.date.toISOString(),
+            rating: l.rating, dec: (l.ilOn && l.dec) || 1 / l.p, us: l.ilOn && l.dec ? usOf(l.dec) : '' })) })}
+        <button class="btn ghost sm" data-ml-share="${i}">Share</button></div></div>`;
   };
   const every = data.games.slice().sort((a, b) => b.pick.p - a.pick.p);
   view.innerHTML = bar + (data.games.length ? `

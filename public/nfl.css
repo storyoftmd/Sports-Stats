@@ -9,7 +9,7 @@
 
 /* Each sport shows only its own tabs (the Odds Calculator is shared). */
 body:not(.sport-nfl) .tabs .tab.nfl-tab { display: none; }
-body.sport-nfl .tabs .tab:not(.nfl-tab):not([data-tab="odds"]) { display: none; }
+body.sport-nfl .tabs .tab:not(.nfl-tab):not([data-tab="odds"]):not([data-tab="sheets"]) { display: none; }
 body.sport-nfl .bell-wrap { display: none; }
 html.pre-nfl main { visibility: hidden; }
 

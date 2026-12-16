@@ -54,6 +54,7 @@
       <button class="tab nfl-tab" data-tab="nfl-parlay" role="tab">Parlay Builder<small>Auto-built by rating</small></button>
       <button class="tab nfl-tab" data-tab="nfl-check" role="tab">Check My Parlay<small>Grade any slip</small></button>
       <button class="tab" data-tab="odds" role="tab">Odds Calculator<small>Parlays, payouts &amp; value</small></button>
+      <button class="tab" data-tab="sheets" role="tab">✓ My Sheets<small>Parlays you follow</small></button>
       <button class="tab" data-tab="banned" role="tab">🚫 Banned List<small>Your grudge list</small></button>
     </nav>
   </header>
@@ -339,6 +340,13 @@ Puka Nacua 80+ receiving yards"></textarea>
     </section>
 
     <!-- ODDS CALCULATOR -->
+    <!-- MY SHEETS (shared by NBA and NFL) -->
+    <section class="panel" id="tab-sheets">
+      <div class="page-intro"><h2>My Sheets</h2>
+        <p>Every parlay you follow from the Parlay Builder, NBA or NFL. After the games each leg is graded automatically, and your record builds up:
+          how often each rating, from safest to longshot, really wins.</p></div>
+      <div id="sheets-view"></div>
+    </section>
     <section class="panel" id="tab-odds">
       <div class="page-intro"><h2>Odds Calculator</h2>
         <p>Work out parlay payouts, what the odds really mean, and whether a bet is worth it. Odds can be American (-110, +250), decimal (2.5) or fractional (3/2).</p></div>

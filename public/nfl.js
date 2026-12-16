@@ -2,6 +2,8 @@
 // injuries, Parlay Builder, Check My Parlay), built for football. Shared helpers (tickets, rings, charts, the slip,
 // the slip reader) come from app.js through initNfl().
 import { mlLoad, mlRender } from './moneyline.js';
+import { breakdownHTML, factsHTML, commonFacts } from './casefile.js';
+import { followBtn } from './sheets.js';
 const NFL ='https://site.api.espn.com/apis/site/v2/sports/football/nfl';
 const NFL_LOG = 'https://site.api.espn.com/apis/common/v3/sports/football/nfl/athletes';
 const IL_BASE = 'https://eu.offering-api.kambicdn.com/offering/v2018/islandluck';
@@ -316,13 +318,26 @@ function usageDrop(games, stat) {
 function rateLeg(form, stat, line, opp, status, side = 'over') {
   const f = NFL_STATS[stat].f, factor = oppFactor(stat, opp?.id);
   const r = rateLine(form.games, form.sample, f, line, factor, side);
-  let pModel = r.p * (side === 'over' ? injRisk(status) : 1) - (usageDrop(form.games, stat) && side === 'over' ? 0.05 : 0);
-  pModel = Math.max(0.01, Math.min(0.97, pModel));
-  return { ...r, pModel, avgS: avg(form.sample, f), avg5: avg(form.games.slice(0, 5), f), factor };
+  // Each step is recorded (with the running chance after it) for the "What moved the rating" breakdown.
+  const steps = [{ k: 'hit', after: factor === 1 ? r.p : rateLine(form.games, form.sample, f, line, 1, side).p }];
+  if (factor !== 1) steps.push({ k: 'opp', after: r.p, factor });
+  let p = r.p;
+  const risk = side === 'over' ? injRisk(status) : 1;
+  if (risk < 1) { p *= risk; steps.push({ k: 'inj', after: p }); }
+  if (usageDrop(form.games, stat) && side === 'over') { p -= 0.05; steps.push({ k: 'use', after: p }); }
+  const pModel = Math.max(0.01, Math.min(0.97, p));
+  if (pModel !== p) steps.push({ k: 'cap', after: pModel });
+  return { ...r, pModel, avgS: avg(form.sample, f), avg5: avg(form.games.slice(0, 5), f), factor, steps };
 }
 const niceLine = (x, step) => step >= 5 ? Math.max(4.5, Math.round(x / 5) * 5 - 0.5) : Math.max(0.5, Math.round(x) - 0.5);
 
 // ---------------------------------------------------------------- init + tab routing
+// My Sheets grading: a followed leg's stat from his game log (fresh read), or null if he isn't in that game.
+export async function nflGrade(l) {
+  const g = parseLog(await H.getJSON(`${NFL_LOG}/${l.pid}/gamelog`)).games.find(x => x.id === String(l.ev));
+  return g ? NFL_STATS[l.stat].f(g) : null;
+}
+
 export function initNfl(helpers) {
   H = helpers; ({ $, $$, esc, fmt1 } = H);
   $('#nfl-wk-prev').onclick = () => shiftWeek(-1);
@@ -743,10 +758,21 @@ function initPb() {
   $('#nflpb-rating').oninput = rate; $('#nflpb-rating').onchange = () => { rate(); rerender(); }; rate();
   $('#nflpb-go').onclick = pbLoad;
 }
+// The builder's week: this week, or next week once this week's games have all started (ESPN rolls over midweek).
+async function pbWeek() {
+  const cur = await loadWeek('cur');
+  let wk = cur;
+  if (!cur.events.some(e => evState(e) === 'pre') && cur.week && cur.type) {
+    const nx = await loadWeek(`${cur.type}-${cur.week + 1}`).catch(() => null);
+    if (nx?.events.some(e => evState(e) === 'pre')) wk = nx;
+  }
+  N.pb.wkLabel = wk.label;
+  return wk;
+}
 async function renderPbGames() {
   const box = $('#nflpb-games');
   try {
-    const wk = await loadWeek('cur');
+    const wk = await pbWeek();
     const pre = wk.events.filter(e => evState(e) === 'pre');
     N.pb.sel ||= new Set(pre.map(e => e.id));
     box.innerHTML = pre.length ? `<span class="muted">${esc(wk.label)}:</span> ` + pre.map(e => { const s = sides(e);
@@ -760,7 +786,7 @@ async function pbLoad() {
   const view = $('#nflpb-view');
   view.innerHTML = H.loading('Reading Island Luck\'s props, rosters and game logs…');
   try {
-    const wk = await loadWeek('cur');
+    const wk = await pbWeek();
     const evs = wk.events.filter(e => evState(e) === 'pre' && N.pb.sel?.has(e.id));
     if (!evs.length) { view.innerHTML = '<p class="empty">Pick at least one game that hasn\'t started.</p>'; return; }
     if (N.pb.cat === 'ML') {   // moneylines: one summary per game, no game logs needed
@@ -805,11 +831,55 @@ function pbLegs(x, stat, useIL) {
     return Object.entries(x.ilLines[stat] || {}).filter(([, o]) => o.dec >= 1.1).map(([line, o]) => {   // nothing shorter than -1000
       line = +line;
       const r = rateLeg(x.form, stat, line, x.O, x.status), implied = 1 / o.dec, fair = Math.min(0.99, implied * IL_MARGIN);
-      return { x, stat, line, r, p: r.pModel, rating: Math.round(100 * (0.5 * r.pModel + 0.5 * fair)), il: { ...o, implied, edge: r.pModel - implied } };
+      const pb = 0.5 * r.pModel + 0.5 * fair;
+      return { x, stat, line, r, p: r.pModel, rating: Math.round(100 * pb), il: { ...o, implied, edge: r.pModel - implied },
+        steps: [...r.steps, { k: 'il', after: pb, fair, us: o.us }] };
     });
   }
   const lines = stat === 'TD' ? [0.5] : [...new Set([0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1].map(k => niceLine(aS * k, S1.step)))];
-  return lines.map(line => { const r = rateLeg(x.form, stat, line, x.O, x.status); return { x, stat, line, r, p: r.pModel, rating: Math.round(100 * r.pModel) }; });
+  return lines.map(line => { const r = rateLeg(x.form, stat, line, x.O, x.status); return { x, stat, line, r, p: r.pModel, rating: Math.round(100 * r.pModel), steps: r.steps }; });
+}
+
+// The case file behind one NFL leg: what moved its rating, and the facts for and against it.
+const USAGE = { REC: ['receivingTargets', 'targets'], REC_YDS: ['receivingTargets', 'targets'], RR_YDS: ['receivingTargets', 'targets'],
+  RUSH_YDS: ['rushingAttempts', 'carries'], RUSH_ATT: ['rushingAttempts', 'carries'], TD: ['rushingAttempts', 'carries'],
+  PASS_YDS: ['passingAttempts', 'pass attempts'], PASS_TD: ['passingAttempts', 'pass attempts'], CMP: ['passingAttempts', 'pass attempts'],
+  PASS_ATT: ['passingAttempts', 'pass attempts'], PR_YDS: ['passingAttempts', 'pass attempts'] };
+function nflCase(l) {
+  const x = l.x, S1 = NFL_STATS[l.stat], f = S1.f, g = x.form.games, line = l.line, r = l.r;
+  const home = sides(x.ev).home.team.id === x.T.id, pct = q => `${Math.round(q * 100)}%`, rec = q => `${q.hits}/${q.n}`;
+  const mixed = x.form.sample.length > g.length;
+  const label = s => ({
+    hit: `His hit rate over ${line}: last 5 ${rec(r.r5)}, last 10 ${rec(r.r10)}, ${mixed ? 'this + last season' : 'season'} ${rec(r.rs)} <span class="muted">(weighted 30 / 30 / 40)</span>`,
+    opp: oppNote(l.stat, x.O) || `${esc(x.O.abbr)}'s defense`,
+    inj: `Listed ${esc(x.status)}: might sit or be limited`,
+    use: `His ${USAGE[l.stat]?.[1] || 'usage'} dropped in the last 3 games`,
+    cap: 'Capped: nothing is a lock',
+    il: `Island Luck's price ${esc(s.us || '')} (${pct(s.fair)} once the book's margin is taken out) counts for half`,
+  }[s.k]);
+  const facts = commonFacts({ line, vals: g.map(f), avgS: r.avgS, avg5: r.avg5, home,
+    homeVals: g.filter(q => q.home).map(f), awayVals: g.filter(q => !q.home).map(f),
+    vsVals: x.form.sample.filter(q => q.oppId === x.O.id).map(f), oppAbbr: esc(x.O.abbr),
+    restDays: g[0] ? (new Date(x.ev.date) - g[0].date) / 864e5 : null,
+    restNote: d => d < 5.5 ? { tone: 'bad', text: `short week: ${Math.round(d)} days since his last game.` }
+      : d >= 12 ? { tone: 'good', text: 'coming off a bye week: fresh legs and an extra week to prepare.' } : null,
+    il: l.il, pModel: r.pModel });
+  const u = USAGE[l.stat];
+  if (u) {
+    const a3 = avg(g.slice(0, 3), q => v(q, u[0])), as = avg(g, q => v(q, u[0]));
+    if (Number.isFinite(a3) && Number.isFinite(as) && as > 0) facts.splice(1, 0, { tone: a3 > as * 1.1 ? 'good' : a3 < as * 0.8 ? 'bad' : 'even',
+      html: `<b>Usage:</b> ${fmt1(a3)} ${u[1]} a game over the last 3 vs ${fmt1(as)} on the season${a3 > as * 1.1 ? ': a bigger role lately.' : a3 < as * 0.8 ? ': fewer chances lately.' : '.'}` });
+  }
+  if (mixed) facts.push({ tone: 'even', html: `<b>Small sample:</b> only ${g.length} game${g.length === 1 ? '' : 's'} this season, so last season's games are counted in his season numbers.` });
+  // Teammates out at the skill positions: targets and carries go somewhere, and a backup QB hurts everyone.
+  const outs = (N.inj?.rows || []).filter(q => q.team?.id === x.T.id && q.id !== x.p.id && /^(out|doubt)/i.test(q.status || '') && ['QB', 'RB', 'WR', 'TE'].includes(posGroup(q.pos)));
+  const qbOut = outs.some(q => posGroup(q.pos) === 'QB') && posGroup(x.p.pos) !== 'QB';
+  const same = outs.filter(q => posGroup(q.pos) === posGroup(x.p.pos) || (['WR', 'TE'].includes(posGroup(q.pos)) && ['WR', 'TE'].includes(posGroup(x.p.pos))));
+  if (outs.length) facts.push({ tone: qbOut ? 'bad' : same.length ? 'good' : 'even',
+    html: `<b>${esc(x.T.abbr)} missing:</b> ${outs.slice(0, 5).map(q => `${esc(q.name)} (${esc(q.pos)}, ${esc(q.status.toLowerCase())})`).join(', ')}.`
+      + (qbOut ? ' <b>A backup QB</b> usually means fewer yards for everyone.' : same.length ? ` More ${u?.[1] || 'work'} to go around at his position.` : '') });
+  if (x.status && !/^active$/i.test(x.status)) facts.push({ tone: 'bad', html: `<b>His status:</b> listed ${esc(x.status)}. Check the inactives about 90 minutes before kickoff.` });
+  return breakdownHTML(l.steps, label, l.rating) + factsHTML(facts);
 }
 function pbBuild() {
   const useIL = pbUseIL(), cats = PB_CATS[N.pb.cat], min = N.pb.rating;
@@ -839,7 +909,7 @@ function renderPb() {
   if (N.pb.cat === 'ML') {
     const view = $('#nflpb-view');
     if (!N.pb.ml || N.pb.mlKey !== nflPbKey()) { pbLoad(); return; }
-    mlRender(view, N.pb.ml, { rating: N.pb.rating, legs: N.pb.legs, title: N.week?.label || 'This week', sportName: 'NFL' }, H);
+    mlRender(view, N.pb.ml, { rating: N.pb.rating, legs: N.pb.legs, title: N.pb.wkLabel || N.week?.label || 'This week', sportName: 'NFL' }, H);
     view.querySelector('[data-ml-refresh]')?.addEventListener('click', () => { N.pb.ml = null; pbLoad(); });
     return;
   }
@@ -857,25 +927,30 @@ function renderPb() {
         : `${nIL} of ${N.pb.sel.size} games found on Island Luck · odds read at ${new Date(il.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}${useIL ? ' · every leg is a real Island Luck line' : ''}`}</span></div>`;
   const legRow = l => {
     const x = l.x, S1 = NFL_STATS[l.stat], note = oppNote(l.stat, x.O);
-    return `<div class="tk-leg">${avatar(x.p.id, x.p.name)}<div class="tk-main">
+    return `<details class="tk-leg-d"><summary class="tk-leg">${avatar(x.p.id, x.p.name)}<div class="tk-main">
       <div class="tk-name"><b>${esc(x.p.name)}</b> <span class="muted">${esc(x.T.abbr)} ${sides(x.ev).home.team.id === x.T.id ? 'vs' : '@'} ${esc(x.O.abbr)} · ${esc(x.p.pos)}</span> ${injBadge(x.status)}</div>
       ${l.il ? `<div class="pb-line"><b>${Math.ceil(l.line)}+</b> ${esc(S1.name)} <span class="muted">(over ${l.line})</span> · <span class="pb-il">Island Luck <b>${esc(l.il.us)}</b></span></div>
         <div class="muted pb-why">Book's chance ${Math.round(l.il.implied * 100)}% · our stats ${Math.round(l.p * 100)}% · <span class="${l.il.edge >= 0.03 ? 'pb-edge-good' : l.il.edge <= -0.05 ? 'pb-edge-bad' : ''}">edge ${l.il.edge >= 0 ? '+' : ''}${Math.round(l.il.edge * 100)}</span></div>`
       : `<div class="pb-line">Over <b>${l.line}</b> ${esc(S1.name)} <span class="muted">(${Math.ceil(l.line)}+)</span> · est. ${H.american(1 / l.p)}</div>`}
       <div class="muted pb-why">Last 5 ${l.r.r5.hits}/${l.r.r5.n} · last 10 ${l.r.r10.hits}/${l.r.r10.n} · season ${l.r.rs.hits}/${l.r.rs.n} · avg ${fmt1(l.r.avgS)} (last 5: ${fmt1(l.r.avg5)})${note ? ` · ${note}` : ''}</div>
-      ${H.spark(x.form.games, S1.f, l.line, 'over')}</div>${H.ring(l.rating)}</div>`;
+      ${H.spark(x.form.games, S1.f, l.line, 'over')}<div class="ml-tap">Why this leg? <span aria-hidden="true">▾</span></div></div>${H.ring(l.rating)}</summary>
+      <div class="pb-case">${nflCase(l)}</div></details>`;
   };
   const card = (pz, i) => {
     const dec = pz.ilDec || pz.dec, v = H.parlayVerdict(pz.chance), games = [...new Set(pz.legs.map(l => l.x.ev.id))];
     return `<div class="pb-card tk"><div class="tk-head"><div><div class="tk-kicker">Parlay ${i + 1} · ${pz.legs.length} legs · ${PB_CAT_NAMES[N.pb.cat]}</div>
-        <div class="tk-title">${esc(N.week?.label || 'This week')}</div></div><span class="ck-verdict ${v[0]}">${v[1]} · ${H.chancePct(pz.chance)}</span></div>
+        <div class="tk-title">${esc(N.pb.wkLabel || N.week?.label || 'This week')}</div></div><span class="ck-verdict ${v[0]}">${v[1]} · ${H.chancePct(pz.chance)}</span></div>
       ${pz.legs.map(legRow).join('')}<div class="tk-tear"></div>
       <div class="tk-stats"><div><span>${pz.ilDec ? 'Island Luck odds' : 'Fair odds'}</span><b>${H.american(dec)}</b></div><div><span>$10 pays</span><b>$${(10 * dec).toFixed(2)}</b></div>
         <div><span>Weakest leg</span><b>${Math.min(...pz.legs.map(l => l.rating))}</b></div></div>
       <div class="tk-notes muted">${pz.ilDec ? `${games.length < pz.legs.length ? '<div>Same-game legs: Island Luck prices the combined slip itself, often a little lower than this.</div>' : ''}
         <div>Open on Island Luck: ${games.map(id => { const x = pz.legs.find(l => l.x.ev.id === id).x, s = sides(x.ev); return x.ilId ? `<a href="https://www.islandluck.com/sports#event/${x.ilId}" target="_blank" rel="noopener">${esc(s.away.team.abbreviation)} @ ${esc(s.home.team.abbreviation)}</a>` : ''; }).join(' · ')}</div>`
         : '<div>Fair odds from the ratings, with no sportsbook margin: your book will pay less.</div>'}</div>
-      <div class="tk-actions"><button class="btn ghost sm" data-slip="${i}">Add to slip</button><button class="btn ghost sm" data-share="${i}">Share</button></div></div>`;
+      <div class="tk-actions">${followBtn({ sport: 'nfl', type: 'props', title: N.pb.wkLabel || N.week?.label || 'This week', label: `${PB_CAT_NAMES[N.pb.cat]} · rating ${N.pb.rating}+`, setting: N.pb.rating,
+          chance: pz.chance, dec, src: pz.ilDec ? 'Island Luck odds' : 'Fair odds',
+          legs: pz.legs.map(l => ({ kind: 'prop', pid: l.x.p.id, name: l.x.p.name, team: l.x.T.abbr, opp: l.x.O.abbr, home: sides(l.x.ev).home.team.id === l.x.T.id,
+            stat: l.stat, statName: NFL_STATS[l.stat].name, line: l.line, side: 'over', ev: String(l.x.ev.id), date: l.x.ev.date, rating: l.rating, dec: l.il?.dec || 1 / l.p, us: l.il?.us || '' })) })}
+        <button class="btn ghost sm" data-slip="${i}">Add to slip</button><button class="btn ghost sm" data-share="${i}">Share</button></div></div>`;
   };
   view.innerHTML = ilBar + `<p class="muted">${nCand} legs rated ${N.pb.rating}–${N.pb.rating + 14} from ${N.pb.data.length} players. Showing ${parlays.length} parlay${parlays.length === 1 ? '' : 's'}, no leg used twice.</p>`
     + (parlays.length ? `<div class="pb-cards">${parlays.map(card).join('')}</div>` : '<p class="empty">Not enough legs at that rating. Try a lower rating, fewer legs, another type or more games.</p>')
