@@ -85,6 +85,10 @@ h1, h2, h3, .page-intro h2, .home-head h2, .section-title, .tk-title, .tk-stats 
 .loading-msg { font-size: 13px; }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 
+/* ---------- Lotto tickets: the rating and legs controls don't apply */
+.pb-lotto .pb-slider, .pb-lotto .pb-scale, .pb-lotto .pb-legs { display: none; }
+.pb-lotto-note { border-left: 3px solid var(--accent); padding-left: 10px; }
+
 /* ---------- Phones: bottom tab bar + More sheet */
 .bnav, .bsheet { display: none; }
 @media (max-width: 700px) {

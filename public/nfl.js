@@ -4,6 +4,7 @@
 import { mlLoad, mlRender } from './moneyline.js';
 import { breakdownHTML, factsHTML, commonFacts } from './casefile.js';
 import { followBtn } from './sheets.js';
+import { LOTTO, lottoBuild, oneIn, lottoNote } from './lotto.js';
 const NFL ='https://site.api.espn.com/apis/site/v2/sports/football/nfl';
 const NFL_LOG = 'https://site.api.espn.com/apis/common/v3/sports/football/nfl/athletes';
 const IL_BASE = 'https://eu.offering-api.kambicdn.com/offering/v2018/islandluck';
@@ -743,7 +744,23 @@ async function scanSpots() {
 // ---------------------------------------------------------------- PARLAY BUILDER
 const PB_CATS = { MIX: ['PASS_YDS', 'RUSH_YDS', 'REC_YDS', 'REC', 'RR_YDS', 'PASS_TD', 'CMP', 'RUSH_ATT'], PASS: ['PASS_YDS', 'PASS_TD', 'CMP', 'PASS_ATT', 'PR_YDS'],
   RUSH: ['RUSH_YDS', 'RUSH_ATT', 'RR_YDS'], REC: ['REC', 'REC_YDS', 'RR_YDS'], TD: ['TD'] };
-const PB_CAT_NAMES = { MIX: 'Mix', PASS: 'Passing', RUSH: 'Rushing', REC: 'Receiving', TD: 'Touchdowns' };
+const PB_CAT_NAMES = { MIX: 'Mix', PASS: 'Passing', RUSH: 'Rushing', REC: 'Receiving', TD: 'Touchdowns', LOTTO: 'Lotto ticket' };
+const PB_ALL_STATS = [...new Set(Object.values(PB_CATS).flat())];
+// Lotto tickets: the best line per player + stat in the 55-82 range, stacked to about 8x-25x (lotto.js).
+function pbLotto() {
+  const useIL = pbUseIL(), cands = [];
+  for (const x of N.pb.data) for (const stat of PB_ALL_STATS) {
+    if (!statsFor(x.p.pos).includes(stat)) continue;
+    let best = null;
+    for (const l of pbLegs(x, stat, useIL)) {
+      if (l.rating < LOTTO.minRating || l.rating > LOTTO.maxRating) continue;
+      const score = (l.il ? 100 * l.il.edge : 0) + 10 * Math.min(1.6, l.line / Math.max(1, l.r.avgS)) - 0.4 * Math.abs(l.rating - 68);
+      if (!best || score > best.score) best = { ...l, score, key: `${x.p.id}:${stat}`, player: x.p.id, game: x.ev.id };
+    }
+    if (best) cands.push(best);
+  }
+  return { parlays: lottoBuild(cands), nCand: cands.length, useIL };
+}
 function initPb() {
   const rerender = () => { if (N.pb.data || N.pb.cat === 'ML') renderPb(); };
   $$('#nflpb-cat button').forEach(b => b.onclick = () => {
@@ -922,7 +939,9 @@ function renderPb() {
     if (view.querySelector('.ml-leg, .ml-all')) view.innerHTML = '<p class="empty">Tap Build parlays for player props with these games.</p>';
     return;
   }
-  const view = $('#nflpb-view'), { parlays, nCand, useIL } = pbBuild(), il = N.pb.il;
+  const lotto = N.pb.cat === 'LOTTO';
+  $('#tab-nfl-parlay').classList.toggle('pb-lotto', lotto);
+  const view = $('#nflpb-view'), { parlays, nCand, useIL } = lotto ? pbLotto() : pbBuild(), il = N.pb.il;
   N.pb.built = parlays;
   const nIL = Object.keys(il?.games || {}).length;
   const ilBar = `<div class="pb-ilbar"><button class="chip ${N.pb.ilOn ? 'on' : ''}" id="nflpb-il" ${!nIL ? 'disabled' : ''}>Island Luck odds: ${N.pb.ilOn && nIL ? 'On' : 'Off'}</button>
@@ -943,21 +962,23 @@ function renderPb() {
   const card = (pz, i) => {
     const dec = pz.ilDec || pz.dec, v = H.parlayVerdict(pz.chance), games = [...new Set(pz.legs.map(l => l.x.ev.id))];
     return `<div class="pb-card tk"><div class="tk-head"><div><div class="tk-kicker">Parlay ${i + 1} · ${pz.legs.length} legs · ${PB_CAT_NAMES[N.pb.cat]}</div>
-        <div class="tk-title">${esc(N.pb.wkLabel || N.week?.label || 'This week')}</div></div><span class="ck-verdict ${v[0]}">${v[1]} · ${H.chancePct(pz.chance)}</span></div>
+        <div class="tk-title">${esc(N.pb.wkLabel || N.week?.label || 'This week')}</div></div><span class="ck-verdict ${v[0]}">${lotto ? `🎟️ ${oneIn(pz.chance)}` : `${v[1]} · ${H.chancePct(pz.chance)}`}</span></div>
       ${pz.legs.map(legRow).join('')}<div class="tk-tear"></div>
       <div class="tk-stats"><div><span>${pz.ilDec ? 'Island Luck odds' : 'Fair odds'}</span><b>${H.american(dec)}</b></div><div><span>$10 pays</span><b>$${(10 * dec).toFixed(2)}</b></div>
         <div><span>Weakest leg</span><b>${Math.min(...pz.legs.map(l => l.rating))}</b></div></div>
       <div class="tk-notes muted">${pz.ilDec ? `${games.length < pz.legs.length ? '<div>Same-game legs: Island Luck prices the combined slip itself, often a little lower than this.</div>' : ''}
         <div>Open on Island Luck: ${games.map(id => { const x = pz.legs.find(l => l.x.ev.id === id).x, s = sides(x.ev); return x.ilId ? `<a href="https://www.islandluck.com/sports#event/${x.ilId}" target="_blank" rel="noopener">${esc(s.away.team.abbreviation)} @ ${esc(s.home.team.abbreviation)}</a>` : ''; }).join(' · ')}</div>`
         : '<div>Fair odds from the ratings, with no sportsbook margin: your book will pay less.</div>'}</div>
-      <div class="tk-actions">${followBtn({ sport: 'nfl', type: 'props', title: N.pb.wkLabel || N.week?.label || 'This week', label: `${PB_CAT_NAMES[N.pb.cat]} · rating ${N.pb.rating}+`, setting: N.pb.rating,
+      <div class="tk-actions">${followBtn({ sport: 'nfl', type: 'props', title: N.pb.wkLabel || N.week?.label || 'This week', label: lotto ? `Lotto ticket · ${oneIn(pz.chance)}` : `${PB_CAT_NAMES[N.pb.cat]} · rating ${N.pb.rating}+`, setting: lotto ? 'lotto' : N.pb.rating,
           chance: pz.chance, dec, src: pz.ilDec ? 'Island Luck odds' : 'Fair odds',
           legs: pz.legs.map(l => ({ kind: 'prop', pid: l.x.p.id, name: l.x.p.name, team: l.x.T.abbr, opp: l.x.O.abbr, home: sides(l.x.ev).home.team.id === l.x.T.id,
             stat: l.stat, statName: NFL_STATS[l.stat].name, line: l.line, side: 'over', ev: String(l.x.ev.id), date: l.x.ev.date, rating: l.rating, dec: l.il?.dec || 1 / l.p, us: l.il?.us || '' })) })}
         <button class="btn ghost sm" data-slip="${i}">Add to slip</button><button class="btn ghost sm" data-share="${i}">Share</button></div></div>`;
   };
-  view.innerHTML = ilBar + `<p class="muted">${nCand} legs rated ${N.pb.rating}–${N.pb.rating + 14} from ${N.pb.data.length} players. Showing ${parlays.length} parlay${parlays.length === 1 ? '' : 's'}, no leg used twice.</p>`
-    + (parlays.length ? `<div class="pb-cards">${parlays.map(card).join('')}</div>` : '<p class="empty">Not enough legs at that rating. Try a lower rating, fewer legs, another type or more games.</p>')
+  view.innerHTML = ilBar + (lotto ? lottoNote(useIL) : `<p class="muted">${nCand} legs rated ${N.pb.rating}–${N.pb.rating + 14} from ${N.pb.data.length} players. Showing ${parlays.length} parlay${parlays.length === 1 ? '' : 's'}, no leg used twice.</p>`)
+    + (parlays.length ? `<div class="pb-cards">${parlays.map(card).join('')}</div>`
+      : lotto ? `<p class="empty">Not enough solid legs to stack into a lotto ticket (${nCand} qualified). Add more games${useIL ? ' or turn Island Luck odds off' : ''}.</p>`
+      : '<p class="empty">Not enough legs at that rating. Try a lower rating, fewer legs, another type or more games.</p>')
     + `<p class="muted">Rating = his hit rate at that line over the last 5 (30%), last 10 (30%) and season (40%), adjusted for the opponent's defense, injury status and a drop in targets or carries.
       With Island Luck on, half the rating comes from the chance their odds imply. Legs are treated as independent, though same-game legs often aren't. For research, not betting advice. Bet responsibly. 21+.</p>`;
   $('#nflpb-il').onclick = () => { N.pb.ilOn = !N.pb.ilOn; renderPb(); };
