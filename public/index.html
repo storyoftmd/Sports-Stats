@@ -179,7 +179,7 @@
       <div class="controls">
         <div class="seg" id="pb-cat">
           <button data-v="PTS">Points</button><button data-v="REB">Rebounds</button><button data-v="AST">Assists</button>
-          <button data-v="PRA">PRA</button><button data-v="MIX" class="on">Mix</button><button data-v="ML">Moneyline</button>
+          <button data-v="PRA">PRA</button><button data-v="PR">Pts + Reb</button><button data-v="PA">Pts + Ast</button><button data-v="MIX" class="on">Mix</button><button data-v="ML">Moneyline</button>
         </div>
         <div class="pb-legs" id="pb-legs">
           <button class="btn ghost sm" data-step="-1" aria-label="Fewer legs">−</button>
@@ -190,7 +190,9 @@
       <div class="pb-slider">
         <label for="pb-rating">Leg rating</label>
         <span class="pb-rate r-hi" id="pb-rating-v">85</span>
-        <input type="range" id="pb-rating" min="30" max="95" step="5" value="85">
+        <span class="pb-rrow"><button class="btn ghost sm pb-rstep" data-rstep="-1" aria-label="Lower rating by 1">−</button>
+        <input type="range" id="pb-rating" min="30" max="95" step="1" value="85">
+        <button class="btn ghost sm pb-rstep" data-rstep="1" aria-label="Raise rating by 1">+</button></span>
         <span class="muted" id="pb-rating-txt"></span>
       </div>
       <div class="pb-scale muted"><span>30 · longshot</span><span>95 · safest</span></div>
@@ -318,7 +320,9 @@ SGA 6+ assists -150"></textarea>
           <button class="btn ghost sm" data-step="1" aria-label="More legs">+</button></div>
       </div>
       <div class="pb-slider"><label for="nflpb-rating">Leg rating</label><span class="pb-rate r-hi" id="nflpb-rating-v">80</span>
-        <input type="range" id="nflpb-rating" min="30" max="95" step="5" value="80"></div>
+        <span class="pb-rrow"><button class="btn ghost sm pb-rstep" data-rstep="-1" aria-label="Lower rating by 1">−</button>
+        <input type="range" id="nflpb-rating" min="30" max="95" step="1" value="80">
+        <button class="btn ghost sm pb-rstep" data-rstep="1" aria-label="Raise rating by 1">+</button></span></div>
       <div class="pb-scale muted"><span>30 · longshot</span><span>95 · safest</span></div>
       <div class="controls"><button class="btn" id="nflpb-go">Build parlays</button></div>
       <div id="nflpb-view" class="nfl-out"><p class="empty">Choose a type and rating, then tap Build parlays. The first build reads every starter's game log, which takes a moment.</p></div>

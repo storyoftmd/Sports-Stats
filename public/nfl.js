@@ -756,6 +756,10 @@ function initPb() {
   $$('#nflpb-legs [data-step]').forEach(b => b.onclick = () => { N.pb.legs = Math.max(2, Math.min(12, N.pb.legs + +b.dataset.step)); $('#nflpb-legs-n').value = N.pb.legs; rerender(); });
   const rate = () => { N.pb.rating = +$('#nflpb-rating').value; $('#nflpb-rating-v').textContent = N.pb.rating; $('#nflpb-rating-v').className = `pb-rate ${H.pbClass(N.pb.rating)}`; };
   $('#nflpb-rating').oninput = rate; $('#nflpb-rating').onchange = () => { rate(); rerender(); }; rate();
+  // − / + buttons: exact ratings one point at a time.
+  const nr = $('#nflpb-rating');
+  nr.parentElement.querySelectorAll('[data-rstep]').forEach(b => b.onclick = () => {
+    nr.value = Math.max(+nr.min, Math.min(+nr.max, +nr.value + +b.dataset.rstep)); rate(); rerender(); });
   $('#nflpb-go').onclick = pbLoad;
 }
 // The builder's week: this week, or next week once this week's games have all started (ESPN rolls over midweek).
