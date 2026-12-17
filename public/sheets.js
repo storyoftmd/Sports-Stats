@@ -124,8 +124,9 @@ export async function renderSheets() {
   const draw = () => {
     updateCount();
     const all = load(), list = all.filter(s => filter === 'all' || s.sport === filter), m = summary(list);
-    const bands = BANDS.map(([lo, hi, name]) => {
-      const b = list.filter(s => (s.setting ?? 0) >= lo && (s.setting ?? 0) < hi), x = summary(b);
+    // Lotto tickets get their own row; the rest go by the rating they were built at.
+    const bands = [...BANDS, [null, null, '🎟️ Lotto tickets']].map(([lo, hi, name]) => {
+      const b = list.filter(s => lo === null ? s.setting === 'lotto' : s.setting !== 'lotto' && (s.setting ?? 0) >= lo && (s.setting ?? 0) < hi), x = summary(b);
       return b.length ? `<tr><td><b>${name}</b></td><td>${b.length}</td><td>${x.won}–${x.lost}${x.open ? ` <span class="muted">(${x.open} open)</span>` : ''}</td>
         <td><b>${pct(x.won, x.done.length)}</b></td><td class="muted">${x.done.length ? `${Math.round(x.exp * 100)}%` : '–'}</td><td>${pct(x.hits, x.legs)}</td>
         <td class="${x.pl > 0 ? 'pb-edge-good' : x.pl < 0 ? 'pb-edge-bad' : ''}">${x.done.length ? money(x.pl) : '–'}</td></tr>` : '';

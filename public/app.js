@@ -6,6 +6,7 @@ import { initNfl, nflOnTab, nflSlip, nflGrade } from './nfl.js';
 import { mlLoad, mlRender } from './moneyline.js';
 import { breakdownHTML, factsHTML, commonFacts } from './casefile.js';
 import { initSheets, followBtn, renderSheets } from './sheets.js';
+import { LOTTO, lottoBuild, oneIn, lottoNote } from './lotto.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
 // Depth charts + game logs. (site.web.api.espn.com has the same data but refuses requests from Cloudflare.)
@@ -101,7 +102,8 @@ $$('.tab').forEach(t => t.onclick = () => showTab(t.dataset.tab));
 buildSheet();
 $$('#bnav [data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 $$('.sport-switch button').forEach(b => b.onclick = () => showTab(b.dataset.sport === 'nfl' ? 'nfl-home' : 'home'));
-$('#bnav [data-more]').onclick = () => { $('#bsheet').hidden = !$('#bsheet').hidden; };
+$('#bnav [data-slip]').onclick = () => $('#slip-open').click();
+$('#bnav [data-more]').onclick =() => { $('#bsheet').hidden = !$('#bsheet').hidden; };
 $('#bsheet').onclick = e => { if (e.target.id === 'bsheet') $('#bsheet').hidden = true; };
 $$('#bnav button').forEach(b => b.classList.toggle('on', b.dataset.tab === 'home'));
 $$('[data-goto]').forEach(b => b.onclick = () => showTab(b.dataset.goto));   // reads data-goto at click time (the brand changes with the sport)
@@ -2118,10 +2120,15 @@ function updateSlipButton() {
   const n = Slip.all().length;
   $('#slip-n').textContent = n;
   $('#slip-open').classList.toggle('hidden', !n);
+  // Phones: the slip lives in the bottom bar (the floating button would cover the page).
+  const bn = $('#bnav-slip-n');
+  if (bn) { bn.textContent = n; bn.hidden = !n; }
 }
 function flashSlip(text) {
   const b = $('#slip-open');
   b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop');
+  const bb = $('#bnav-slip');
+  if (bb) { bb.classList.remove('pop'); void bb.offsetWidth; bb.classList.add('pop'); }
   b.title = `Added: ${text}`;
 }
 
@@ -2495,9 +2502,14 @@ async function loadIslandLuck(espnGames) {
 // from his last 5, last 10 and season hit rates at that line (with the opponent's points allowed folded in for PTS / PRA).
 // For each player and stat it takes the HIGHEST line that still meets the rating: high rating = safe lines and short odds,
 // low rating = big lines, long odds, slim chance.
-const PB_CATS = { PTS: ['PTS'], REB: ['REB'], AST: ['AST'], PRA: ['PRA'], MIX: ['PTS', 'REB', 'AST', 'PRA', '3PM'] };
-const PB_CAT_NAMES = { PTS: 'Points', REB: 'Rebounds', AST: 'Assists', PRA: 'PRA', MIX: 'Mix' };
-const PB_MIN_LINE = { PTS: 9.5, REB: 2.5, AST: 1.5, PRA: 14.5, '3PM': 0.5 };   // nothing smaller than this is a real prop
+const PB_CATS = { PTS: ['PTS'], REB: ['REB'], AST: ['AST'], PRA: ['PRA'], PR: ['PR'], PA: ['PA'], RA: ['RA'], MIX: ['PTS', 'REB', 'AST', 'PRA', '3PM'] };
+const PB_STATS = ['PTS', 'REB', 'AST', 'PRA', 'PR', 'PA', 'RA', '3PM'];   // every stat the builder rates
+const PB_CAT_NAMES = { PTS: 'Points', REB: 'Rebounds', AST: 'Assists', PRA: 'PRA', PR: 'Pts + Reb', PA: 'Pts + Ast', RA: 'Reb + Ast', MIX: 'Mix', LOTTO: 'Lotto ticket' };
+const PB_MIN_LINE = { PTS: 9.5, REB: 2.5, AST: 1.5, PRA: 14.5, PR: 12.5, PA: 11.5, RA: 4.5, '3PM': 0.5 };   // nothing smaller than this is a real prop
+// What each stat is made of, so one player never carries two legs that count the same thing (PRA with his PTS, PR with PA...).
+const PB_PARTS = { PTS: ['p'], REB: ['r'], AST: ['a'], PRA: ['p', 'r', 'a'], PR: ['p', 'r'], PA: ['p', 'a'], RA: ['r', 'a'], '3PM': ['t'] };
+const IL_HAS = new Set(['PTS', 'REB', 'AST', '3PM', 'PRA']);   // player markets Island Luck prices; the rest use our own odds
+const pbStatName = s => ({ PR: 'Pts + Reb', PA: 'Pts + Ast', RA: 'Reb + Ast' }[s] || s);
 const PB_MIN_SHARE = 0.45;   // books rarely offer alt lines below ~45% of a player's average
 const PB_MIN_SHARE_LIGHT = 0.35;
 const PB_N_PARLAYS = 5;
@@ -2629,9 +2641,9 @@ async function pbLoad() {
       if (g.length < 5 || now - g[0].date > 12 * 864e5 || avg(g.slice(0, 10), x => x.min) < (light ? 15 : 18)) continue;   // rotation players who are playing
       const o = league?.teams?.[p.t.opp], lg = league?.lg;
       const ratio = o?.paPg && lg?.paPg ? o.paPg / lg.paPg : 1;
-      const factors = { PTS: 1 + (ratio - 1) * 0.5, PRA: 1 + (ratio - 1) * 0.35, REB: 1, AST: 1, '3PM': 1 };
+      const factors = { PTS: 1 + (ratio - 1) * 0.5, PRA: 1 + (ratio - 1) * 0.35, PR: 1 + (ratio - 1) * 0.4, PA: 1 + (ratio - 1) * 0.4, RA: 1, REB: 1, AST: 1, '3PM': 1 };
       const lines = {};
-      for (const st of PB_CATS.MIX) lines[st] = pbLines(p, st, g, factors[st]);
+      for (const st of PB_STATS) lines[st] = pbLines(p, st, g, factors[st]);
       pool2.push({ p, games: g, lines, ilLines: {}, factors, opp: S.teamById[p.t.opp], team: S.teamById[p.t.id], oppRank: o?.paPg ? Object.values(league.teams).filter(x => x.paPg > o.paPg).length + 1 : null, ev: p.t.ev });
     }
     S.pb.data = pool2;
@@ -2649,7 +2661,7 @@ function pbApplyIL() {
   for (const x of S.pb.data || []) {
     const ilP = S.pb.il?.games?.[x.ev.id]?.players?.[normName(x.p.name)];
     x.ilId = S.pb.il?.games?.[x.ev.id]?.ilId;
-    for (const st of PB_CATS.MIX) x.ilLines[st] = ilP?.[st] ? pbLines(x.p, st, x.games, x.factors[st], ilP[st]) : [];
+    for (const st of PB_STATS) x.ilLines[st] = ilP?.[st] ? pbLines(x.p, st, x.games, x.factors[st], ilP[st]) : [];
   }
 }
 
@@ -2670,11 +2682,13 @@ function pbBuild(cat, minRating, nLegs) {
   const legs = [];
   const useIL = pbUseIL();
   for (const x of S.pb.data || []) for (const st of PB_CATS[cat]) {
-    const ok = (useIL ? x.ilLines : x.lines)[st].filter(l => l.rating >= minRating);
+    // Stats Island Luck doesn't offer (Pts + Reb, Pts + Ast) use our own lines and odds even in Island Luck mode.
+    const ilStat = useIL && IL_HAS.has(st);
+    const ok = (ilStat ? x.ilLines : x.lines)[st].filter(l => l.rating >= minRating);
     if (!ok.length) continue;
     // Island Luck mode: among real lines meeting the rating, take the one with the best edge vs the book's price
     // (ties: the higher line). Otherwise: the highest line still at or above the rating.
-    const best = useIL ? ok.reduce((b, l) => (l.il.edge > b.il.edge + 0.02 || (Math.abs(l.il.edge - b.il.edge) <= 0.02 && l.line > b.line) ? l : b))
+    const best = ilStat ? ok.reduce((b, l) => (l.il.edge > b.il.edge + 0.02 || (Math.abs(l.il.edge - b.il.edge) <= 0.02 && l.line > b.line) ? l : b))
       : ok[ok.length - 1];
     // Prefer legs close to the chosen rating (not far safer than asked), lines high vs his average (better payout),
     // and with Island Luck odds, legs our stats like more than the book does.
@@ -2687,7 +2701,7 @@ function pbBuild(cat, minRating, nLegs) {
   const perGameCap = Math.max(2, Math.ceil(nLegs / nGames));
   // A player can carry more than one leg in different stats (books allow it in same-game parlays),
   // but never PRA together with his own PTS / REB / AST, which PRA already contains.
-  const clash = (a, b) => a.x.p.id === b.x.p.id && (a.stat === b.stat || a.stat === 'PRA' || b.stat === 'PRA');
+  const clash = (a, b) => a.x.p.id === b.x.p.id && PB_PARTS[a.stat].some(k => PB_PARTS[b.stat].includes(k));
   const key = l => `${l.x.p.id}:${l.stat}`;
   const tryBuild = (list, n) => {
     const used = new Set(), out = [];
@@ -2716,6 +2730,23 @@ function pbBuild(cat, minRating, nLegs) {
   while (!parlays.length && nLegs > 2) parlays = build(--nLegs);
   const maxLegs = parlays.length ? nLegs : 0;
   return { parlays, nCandidates: legs.length, maxLegs, shrunk: nLegs < asked ? nLegs : 0 };
+}
+
+// Lotto tickets: every rated line from every stat, best one per player + stat, then stacked to about 8x-25x (lotto.js).
+function pbLotto() {
+  const useIL = pbUseIL(), cands = [];
+  for (const x of S.pb.data || []) for (const st of PB_STATS) {
+    if (useIL && !IL_HAS.has(st)) continue;   // with Island Luck on, every lotto leg is one they actually offer, at their price
+    const ilStat = useIL;
+    let best = null;
+    for (const l of (ilStat ? x.ilLines : x.lines)[st] || []) {
+      if (l.rating < LOTTO.minRating || l.rating > LOTTO.maxRating) continue;
+      const score = (l.il ? 100 * l.il.edge : 0) + 10 * Math.min(1.6, l.line / Math.max(1, l.seasonAvg)) - 0.4 * Math.abs(l.rating - 68);
+      if (!best || score > best.score) best = { ...l, x, stat: st, score, key: `${x.p.id}:${st}`, player: x.p.id, game: x.ev.id };
+    }
+    if (best) cands.push(best);
+  }
+  return { parlays: lottoBuild(cands), nCandidates: cands.length, maxLegs: 0, shrunk: 0 };
 }
 
 // The case file behind one NBA leg: what moved its rating, and the facts for and against it.
@@ -2772,14 +2803,16 @@ function renderPb() {
     return;
   }
   const { cat, rating, legs: nLegs } = S.pb;
-  const { parlays, nCandidates, maxLegs, shrunk } = pbBuild(cat, rating, nLegs);
+  const lotto = cat === 'LOTTO';
+  $('#tab-parlay').classList.toggle('pb-lotto', lotto);   // the rating and legs controls don't apply to lotto tickets
+  const { parlays, nCandidates, maxLegs, shrunk } = lotto ? pbLotto() : pbBuild(cat, rating, nLegs);
   const dayName = S.pb.days?.[S.pb.day]?.label === 'Today' ? 'tonight' : `on ${S.pb.days?.[S.pb.day]?.long || 'that day'}`;
   S.pb.built = parlays;
   const legRow = l => {
     const x = l.x, f = STAT_DEFS[l.stat];
     const last5 = x.games.slice(0, 5).map(g => { const v = f(g); return `<span class="pb-g ${v > l.line ? 'hit' : 'miss'}">${v}</span>`; }).join('');
     const nT = S.pb.nTeams || 30;
-    const oppNote = (l.stat === 'PTS' || l.stat === 'PRA') && x.oppRank
+    const oppNote = ['PTS', 'PRA', 'PR', 'PA'].includes(l.stat) && x.oppRank
       ? `· <span class="muted">${esc(x.opp.abbr)} allows the ${x.oppRank <= nT / 2 ? `${ord(x.oppRank)} most` : `${ord(nT + 1 - x.oppRank)} fewest`} points</span>` : '';
     return `<details class="tk-leg-d"><summary class="tk-leg">
       ${avatar(x.p.id, x.p.name)}
@@ -2789,7 +2822,7 @@ function renderPb() {
             <span class="pb-il">Island Luck <b>${esc(l.il.us)}</b></span></div>
           <div class="muted pb-why">Book's chance ${Math.round(l.il.implied * 100)}% · our stats ${Math.round(l.pModel * 100)}% ·
             <span class="${l.il.edge >= 0.03 ? 'pb-edge-good' : l.il.edge <= -0.05 ? 'pb-edge-bad' : ''}">edge ${l.il.edge >= 0 ? '+' : ''}${Math.round(l.il.edge * 100)}</span></div>`
-        : `<div class="pb-line">Over <b>${l.line}</b> ${esc(l.stat)} <span class="muted">(${Math.ceil(l.line)}+)</span> · est. ${american(1 / l.p)}</div>`}
+        : `<div class="pb-line">Over <b>${l.line}</b> ${esc(pbStatName(l.stat))} <span class="muted">(${Math.ceil(l.line)}+)</span> · est. ${american(1 / l.p)}</div>`}
         <div class="muted pb-why">Last 5 ${l.r5.hits}/${l.r5.n} · last 10 ${l.r10.hits}/${l.r10.n} · season ${l.rs.hits}/${l.rs.n} · avg ${fmt1(l.seasonAvg)} (last 5: ${fmt1(l.l5avg)}) ${oppNote}</div>
         ${spark(x.games, f, l.line, 'over')}
         <div class="ml-tap">Why this leg? <span aria-hidden="true">▾</span></div></div>
@@ -2805,7 +2838,7 @@ function renderPb() {
     return `<div class="pb-card tk">
       <div class="tk-head"><div><div class="tk-kicker">Parlay ${i + 1} · ${pz.legs.length} legs · ${esc(PB_CAT_NAMES[cat])}</div>
         <div class="tk-title">${esc(dayTitle)}</div></div>
-        <span class="ck-verdict ${v[0]}">${v[1]} · ${chanceTxt}</span></div>
+        <span class="ck-verdict ${v[0]}">${lotto ? `🎟️ ${oneIn(pz.chance)}` : `${v[1]} · ${chanceTxt}`}</span></div>
       ${pz.legs.map(legRow).join('')}
       <div class="tk-tear"></div>
       <div class="tk-stats">
@@ -2815,9 +2848,9 @@ function renderPb() {
       <div class="tk-notes muted">
         ${pz.ilDec ? `${games.length < pz.legs.length ? '<div>Same-game legs: Island Luck prices the combined slip itself, often a little lower than this.</div>' : ''}
           <div>Open on Island Luck: ${ilLinks}</div>` : '<div>Fair odds from the ratings, with no sportsbook margin: your book will pay less.</div>'}</div>
-      <div class="tk-actions">${followBtn({ sport: 'nba', type: 'props', title: dayTitle, label: `${PB_CAT_NAMES[cat]} · rating ${rating}+`, setting: rating,
+      <div class="tk-actions">${followBtn({ sport: 'nba', type: 'props', title: dayTitle, label: lotto ? `Lotto ticket · ${oneIn(pz.chance)}` : `${PB_CAT_NAMES[cat]} · rating ${rating}+`, setting: lotto ? 'lotto' : rating,
           chance: pz.chance, dec, src: pz.ilDec ? 'Island Luck odds' : 'Fair odds',
-          legs: pz.legs.map(l => ({ kind: 'prop', pid: l.x.p.id, name: l.x.p.name, team: l.x.team.abbr, opp: l.x.opp.abbr, home: l.x.p.t.home, stat: l.stat, statName: l.stat,
+          legs: pz.legs.map(l => ({ kind: 'prop', pid: l.x.p.id, name: l.x.p.name, team: l.x.team.abbr, opp: l.x.opp.abbr, home: l.x.p.t.home, stat: l.stat, statName: pbStatName(l.stat),
             line: l.line, side: 'over', ev: String(l.x.ev.id), date: l.x.ev.date, rating: l.rating, dec: l.il?.dec || 1 / l.p, us: l.il?.us || '' })) })}
         <button class="btn ghost sm" data-pb-slip="${i}">Add to slip</button><button class="btn ghost sm" data-pb-share="${i}">Share</button></div></div>`;
   };
@@ -2830,10 +2863,12 @@ function renderPb() {
       <span class="muted">${il?.error ? `Couldn't read Island Luck's odds (${esc(il.error)}), so these use estimated lines and fair odds.`
         : !nIL ? 'Island Luck has no odds posted for these games yet, so these use estimated lines and fair odds.'
         : `${nIL} of ${nSel} game${nSel === 1 ? '' : 's'} found on Island Luck · odds read at ${il.at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}${useIL ? ' · every leg is a real Island Luck line' : ''}${useIL && nIL < nSel ? ' (games not on Island Luck are left out)' : ''}`}</span></div>`;
-  view.innerHTML = ilBar + (parlays.length ? `
+  const noIL = useIL && !lotto && !PB_CATS[cat].some(s => IL_HAS.has(s))
+    ? `<div class="pb-warn">Island Luck doesn't offer ${esc(PB_CAT_NAMES[cat])} props right now, so these legs use estimated lines and fair odds from our stats.</div>` : '';
+  view.innerHTML = ilBar + noIL + (parlays.length ? `
     ${shrunk ? `<div class="pb-warn">You asked for ${nLegs} legs, but only <b>${shrunk} legs</b> rated ${rating}+ fit in one parlay with these games, so these are ${shrunk}-leg parlays.
       For more legs: add games, pick another day, or lower the rating.</div>` : ''}
-    <p class="muted">${nCandidates} legs rated ${rating}+ ${dayName} from ${S.pb.data.length} rotation players. Showing ${parlays.length} parlay${parlays.length > 1 ? 's' : ''}, no leg used twice.</p>
+    ${lotto ? lottoNote(useIL) : `<p class="muted">${nCandidates} legs rated ${rating}+ ${dayName} from ${S.pb.data.length} rotation players. Showing ${parlays.length} parlay${parlays.length > 1 ? 's' : ''}, no leg used twice.</p>`}
     <div class="pb-cards">${parlays.map(card).join('')}</div>
     ${useIL ? `<p class="muted">With Island Luck odds on, every leg is a line Island Luck is offering right now, at its price. Rating = half our stats
       (his hit rate at that line over the last 5, last 10 and season, adjusted for the opponent, minutes and injury status) and half the chance
@@ -2841,9 +2876,10 @@ function renderPb() {
       Odds move, so check them on the slip before you bet. Island Luck works out its own price for same-game parlays. Capped at 97: nothing is a lock.
       For research, not betting advice. Bet responsibly. 21+.</p>`
     : `<p class="muted">Rating = estimated chance the leg hits: his hit rate at that line over the last 5 (25%), last 10 (35%) and season (40%),
-      adjusted for how many points the opponent allows (PTS and PRA), minus a little if his minutes are dropping or he's day-to-day.
+      adjusted for how many points the opponent allows (PTS, PRA, Pts + Reb, Pts + Ast), minus a little if his minutes are dropping or he's day-to-day.
       Capped at 97: nothing is a lock. Odds shown are <b>fair odds</b> from that chance, with no sportsbook margin, so your book will pay less. Check real prices
       in the Odds Calculator. Legs are treated as independent; legs from the same game often aren't, and books price same-game parlays differently. For research, not betting advice. Bet responsibly. 21+.</p>`}`
+    : lotto ? `<p class="empty">Not enough solid legs ${dayName} to stack into a lotto ticket (${nCandidates} qualified). Add more games or pick another day${useIL ? ', or turn Island Luck odds off' : ''}.</p>`
     : `<p class="empty">Not enough legs rated ${rating}+ for a ${nLegs}-leg ${esc(PB_CAT_NAMES[cat])} parlay with these games${useIL ? ' at Island Luck\'s lines' : ''}.
         Only ${nCandidates} leg${nCandidates === 1 ? '' : 's'} qualified.
         Try a lower rating, fewer legs${cat === 'MIX' ? ' or more games' : ', more games, or Mix'}${useIL ? ', or turn Island Luck odds off for estimated lines' : ''}.</p>`);
@@ -2935,6 +2971,9 @@ function initPbTab() {
   const showR = () => { $('#pb-rating-v').textContent = r.value; $('#pb-rating-txt').textContent = pbLabel(+r.value);
     $('#pb-rating-v').className = `pb-rate ${pbClass(+r.value)}`; };
   r.oninput = () => { S.pb.rating = +r.value; showR(); renderPb(); };
+  // − / + buttons: exact ratings one point at a time (easier than dragging on a phone).
+  r.parentElement.querySelectorAll('[data-rstep]').forEach(b => b.onclick = () => {
+    r.value = Math.max(+r.min, Math.min(+r.max, +r.value + +b.dataset.rstep)); r.dispatchEvent(new Event('input')); });
   showR();
   $('#pb-go').onclick = () => { $('#pb-go').textContent = 'Build parlays'; S.pb.dirty = false; pbLoad(); };
 }
