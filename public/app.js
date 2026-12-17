@@ -101,7 +101,8 @@ $$('.tab').forEach(t => t.onclick = () => showTab(t.dataset.tab));
 buildSheet();
 $$('#bnav [data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 $$('.sport-switch button').forEach(b => b.onclick = () => showTab(b.dataset.sport === 'nfl' ? 'nfl-home' : 'home'));
-$('#bnav [data-more]').onclick = () => { $('#bsheet').hidden = !$('#bsheet').hidden; };
+$('#bnav [data-slip]').onclick = () => $('#slip-open').click();
+$('#bnav [data-more]').onclick =() => { $('#bsheet').hidden = !$('#bsheet').hidden; };
 $('#bsheet').onclick = e => { if (e.target.id === 'bsheet') $('#bsheet').hidden = true; };
 $$('#bnav button').forEach(b => b.classList.toggle('on', b.dataset.tab === 'home'));
 $$('[data-goto]').forEach(b => b.onclick = () => showTab(b.dataset.goto));   // reads data-goto at click time (the brand changes with the sport)
@@ -2118,10 +2119,15 @@ function updateSlipButton() {
   const n = Slip.all().length;
   $('#slip-n').textContent = n;
   $('#slip-open').classList.toggle('hidden', !n);
+  // Phones: the slip lives in the bottom bar (the floating button would cover the page).
+  const bn = $('#bnav-slip-n');
+  if (bn) { bn.textContent = n; bn.hidden = !n; }
 }
 function flashSlip(text) {
   const b = $('#slip-open');
   b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop');
+  const bb = $('#bnav-slip');
+  if (bb) { bb.classList.remove('pop'); void bb.offsetWidth; bb.classList.add('pop'); }
   b.title = `Added: ${text}`;
 }
 
@@ -2495,14 +2501,14 @@ async function loadIslandLuck(espnGames) {
 // from his last 5, last 10 and season hit rates at that line (with the opponent's points allowed folded in for PTS / PRA).
 // For each player and stat it takes the HIGHEST line that still meets the rating: high rating = safe lines and short odds,
 // low rating = big lines, long odds, slim chance.
-const PB_CATS = { PTS: ['PTS'], REB: ['REB'], AST: ['AST'], PRA: ['PRA'], PR: ['PR'], PA: ['PA'], MIX: ['PTS', 'REB', 'AST', 'PRA', '3PM'] };
-const PB_STATS = ['PTS', 'REB', 'AST', 'PRA', 'PR', 'PA', '3PM'];   // every stat the builder rates
-const PB_CAT_NAMES = { PTS: 'Points', REB: 'Rebounds', AST: 'Assists', PRA: 'PRA', PR: 'Pts + Reb', PA: 'Pts + Ast', MIX: 'Mix' };
-const PB_MIN_LINE = { PTS: 9.5, REB: 2.5, AST: 1.5, PRA: 14.5, PR: 12.5, PA: 11.5, '3PM': 0.5 };   // nothing smaller than this is a real prop
+const PB_CATS = { PTS: ['PTS'], REB: ['REB'], AST: ['AST'], PRA: ['PRA'], PR: ['PR'], PA: ['PA'], RA: ['RA'], MIX: ['PTS', 'REB', 'AST', 'PRA', '3PM'] };
+const PB_STATS = ['PTS', 'REB', 'AST', 'PRA', 'PR', 'PA', 'RA', '3PM'];   // every stat the builder rates
+const PB_CAT_NAMES = { PTS: 'Points', REB: 'Rebounds', AST: 'Assists', PRA: 'PRA', PR: 'Pts + Reb', PA: 'Pts + Ast', RA: 'Reb + Ast', MIX: 'Mix' };
+const PB_MIN_LINE = { PTS: 9.5, REB: 2.5, AST: 1.5, PRA: 14.5, PR: 12.5, PA: 11.5, RA: 4.5, '3PM': 0.5 };   // nothing smaller than this is a real prop
 // What each stat is made of, so one player never carries two legs that count the same thing (PRA with his PTS, PR with PA...).
-const PB_PARTS = { PTS: ['p'], REB: ['r'], AST: ['a'], PRA: ['p', 'r', 'a'], PR: ['p', 'r'], PA: ['p', 'a'], '3PM': ['t'] };
+const PB_PARTS = { PTS: ['p'], REB: ['r'], AST: ['a'], PRA: ['p', 'r', 'a'], PR: ['p', 'r'], PA: ['p', 'a'], RA: ['r', 'a'], '3PM': ['t'] };
 const IL_HAS = new Set(['PTS', 'REB', 'AST', '3PM', 'PRA']);   // player markets Island Luck prices; the rest use our own odds
-const pbStatName = s => ({ PR: 'Pts + Reb', PA: 'Pts + Ast' }[s] || s);
+const pbStatName = s => ({ PR: 'Pts + Reb', PA: 'Pts + Ast', RA: 'Reb + Ast' }[s] || s);
 const PB_MIN_SHARE = 0.45;   // books rarely offer alt lines below ~45% of a player's average
 const PB_MIN_SHARE_LIGHT = 0.35;
 const PB_N_PARLAYS = 5;
@@ -2634,7 +2640,7 @@ async function pbLoad() {
       if (g.length < 5 || now - g[0].date > 12 * 864e5 || avg(g.slice(0, 10), x => x.min) < (light ? 15 : 18)) continue;   // rotation players who are playing
       const o = league?.teams?.[p.t.opp], lg = league?.lg;
       const ratio = o?.paPg && lg?.paPg ? o.paPg / lg.paPg : 1;
-      const factors = { PTS: 1 + (ratio - 1) * 0.5, PRA: 1 + (ratio - 1) * 0.35, PR: 1 + (ratio - 1) * 0.4, PA: 1 + (ratio - 1) * 0.4, REB: 1, AST: 1, '3PM': 1 };
+      const factors = { PTS: 1 + (ratio - 1) * 0.5, PRA: 1 + (ratio - 1) * 0.35, PR: 1 + (ratio - 1) * 0.4, PA: 1 + (ratio - 1) * 0.4, RA: 1, REB: 1, AST: 1, '3PM': 1 };
       const lines = {};
       for (const st of PB_STATS) lines[st] = pbLines(p, st, g, factors[st]);
       pool2.push({ p, games: g, lines, ilLines: {}, factors, opp: S.teamById[p.t.opp], team: S.teamById[p.t.id], oppRank: o?.paPg ? Object.values(league.teams).filter(x => x.paPg > o.paPg).length + 1 : null, ev: p.t.ev });

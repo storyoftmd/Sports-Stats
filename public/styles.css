@@ -334,8 +334,9 @@ table.mini th, table.mini td { padding: 4px 6px; }
 }
 
 /* Home: tonight's best spots */
-#home-spots { margin-bottom: 26px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
-#home-spots > .spots-grid, #home-spots > .spots-foot, #home-spots > p { align-self: stretch; }
+#home-spots, #nfl-home-spots { margin-bottom: 26px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+#home-spots > .spots-grid, #home-spots > .spots-foot, #home-spots > p,
+#nfl-home-spots > .spots-grid, #nfl-home-spots > .spots-foot, #nfl-home-spots > p { align-self: stretch; }
 .spots-hint { font-size: 12.5px; }
 .spots-progress { height: 8px; background: var(--card); border-radius: 99px; overflow: hidden; align-self: stretch; }
 .spots-progress div { height: 100%; background: var(--accent); transition: width .2s; }
