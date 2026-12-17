@@ -8,9 +8,15 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="redesign.css">
-  <link rel="stylesheet" href="nfl.css">
+  <!-- __V__ is replaced with the release's version by worker.js, so every update loads as one matched set of files
+       (no cache can hand back an older copy of one file). Locally it stays "__V__", which is fine. -->
+  <link rel="stylesheet" href="styles.css?v=__V__">
+  <link rel="stylesheet" href="redesign.css?v=__V__">
+  <link rel="stylesheet" href="nfl.css?v=__V__">
+  <script type="importmap">{ "imports": {
+    "/reports.js": "/reports.js?v=__V__", "/odds.js": "/odds.js?v=__V__", "/nfl.js": "/nfl.js?v=__V__",
+    "/moneyline.js": "/moneyline.js?v=__V__", "/casefile.js": "/casefile.js?v=__V__", "/sheets.js": "/sheets.js?v=__V__",
+    "/lotto.js": "/lotto.js?v=__V__" } }</script>
   <script>try { if (localStorage.getItem('courtside-edge.sport') === 'nfl' && !/^#(?!nfl-)\w/.test(location.hash)) document.documentElement.classList.add('pre-nfl'); var t = localStorage.getItem('courtside-edge.theme'); if (t && t !== 'midnight') document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
 <body>
@@ -454,6 +460,6 @@ Puka Nacua 80+ receiving yards"></textarea>
     <br><a href="/status.html">Site status</a>
   </footer>
 
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=__V__"></script>
 </body>
 </html>
