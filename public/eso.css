@@ -1,0 +1,72 @@
+/* Courtside Edge: esports soccer (over / under picks). */
+body:not(.sport-eso) .tabs .tab.eso-tab { display: none; }
+body.sport-eso .tabs .tab:not(.eso-tab):not([data-tab="odds"]):not([data-tab="sheets"]) { display: none; }
+body.sport-eso .bell-wrap { display: none; }
+
+.eso-controls { align-items: center; margin-bottom: 8px; }
+#eso-sub { margin: 0 0 14px; font-size: 13px; }
+.eso-group { margin: 22px 0 10px; font-family: var(--font-display, inherit); font-size: 20px; text-transform: uppercase; letter-spacing: .02em; }
+.eso-group small { font: 400 13px/1.4 var(--font-body, inherit); text-transform: none; letter-spacing: 0; color: var(--muted); margin-left: 6px; }
+.eso-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 14px; align-items: start; }
+
+.eso-card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }
+.eso-top { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
+.eso-top b { color: var(--text); font-variant-numeric: tabular-nums; }
+.eso-top .soon b { color: var(--accent); }
+.eso-vs { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; margin-bottom: 12px; }
+.eso-vs > div:last-child { text-align: right; }
+.eso-vs > div { min-width: 0; }
+.eso-vs button.link { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+.eso-vs > div:last-child button.link { text-align: right; }
+.eso-vs small { display: block; color: var(--muted); font-size: 12.5px; }
+.eso-vs i { font-style: normal; color: var(--muted); font-size: 12px; }
+
+.eso-pick { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; background: var(--card2); }
+.eso-pick .ring { width: 54px; height: 54px; }
+.eso-call { min-width: 0; flex: 1; }
+.eso-call b { display: block; font: 700 24px/1.1 var(--font-display, inherit); text-transform: uppercase; letter-spacing: .01em; }
+.eso-call span { font-size: 12.5px; color: var(--muted); }
+.eso-price { text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted); }
+.eso-price b { display: block; font-size: 17px; color: var(--text); }
+.eso-pick.skip .eso-call b { color: var(--muted); }
+.eso-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 4px; }
+.eso-nums div { text-align: center; }
+.eso-nums b { display: block; font: 700 20px/1.2 var(--font-display, inherit); font-variant-numeric: tabular-nums; }
+.eso-nums span { font-size: 11.5px; color: var(--muted); }
+.eso-card details { margin-top: 8px; }
+.eso-card summary { cursor: pointer; font-weight: 600; font-size: 13.5px; padding: 4px 0; }
+.eso-card .ml-why { margin-bottom: 8px; }
+.eso-links { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; margin-top: 8px; }
+.eso-links a { color: var(--accent); }
+.eso-wait { font-size: 13px; color: var(--muted); padding: 12px; border-radius: 12px; background: var(--card2); }
+.eso-plain { display: grid; gap: 6px; }
+.eso-row { display: grid; grid-template-columns: 68px 1fr auto; gap: 10px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 13.5px; }
+.eso-row time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.eso-row > span:last-child { text-align: right; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.eso-row > span:last-child b { color: var(--text); }
+.eso-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin-bottom: 14px; }
+.eso-stats div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.eso-stats span { display: block; font-size: 12px; color: var(--muted); }
+.eso-stats b { font: 700 26px/1.15 var(--font-display, inherit); font-variant-numeric: tabular-nums; }
+.eso-out td, .eso-out th { text-align: center; }
+.eso-out td:first-child, .eso-out th:first-child { text-align: left; }
+.eso-out .o { color: var(--good); font-weight: 700; }
+.eso-out .u { color: var(--info); font-weight: 700; }
+
+@media (max-width: 700px) {
+  /* Three sports in the one-row header: only the chosen one shows its name. */
+  .sport-switch button:not(.on) { font-size: 0; }
+  .sport-switch button:not(.on) span { font-size: 15px; }
+  body.sport-eso .topbar { padding-right: 12px; }
+  .eso-out td, .eso-out th { padding: 7px 6px; font-size: 12.5px; }
+  .eso-out .hide-sm { display: none; }
+}
+/* Narrow phones: make room for three sports and the NBA bell beside the name. */
+@media (max-width: 430px) {
+  .topbar .brand { gap: 6px; }
+  .topbar .brand-ball { width: 26px; height: 26px; }
+  .topbar .brand-name { font-size: 16px; }
+  .sport-switch button { padding: 6px 7px; }
+  .sport-switch button.on span { display: none; }
+  .topbar .sport-switch + .bell-wrap { margin-left: 4px; }
+}

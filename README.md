@@ -27,6 +27,25 @@ Every push to `main` redeploys the site.
 | Injury Report | Magic Johnson | Laid out like nba.com: every 15-minute official report for the day as a button grid (newest auto-selected, re-checked every 5 min), plus earlier days. Out / Doubtful / Questionable / Probable / Available + reason, plus injury notes and return dates |
 | 🚫 Banned List | Michael Jordan | Your grudge list: ban a player with your name and the reason. Tracks his games since the ban to see if he's redeemed himself. Banned players get a 🚫 across the site. Saved in your browser only |
 
+## Esports soccer (⚽ Esports switch)
+Over / under picks for matches starting soon, from Island Luck's esports soccer lines and Esports Battle's public results.
+- **Over / Under**: matches in the next 30 minutes, 1 hour or 2 hours, with the pick, the chance, the price and the reasons.
+- **Player Form** and **Head-to-Head**: any Esports Battle player's recent totals, or every recent meeting of two players.
+- Cyber Live Arena matches are listed with their line but get no pick: that league's past results aren't published.
+- `public/esomodel.js` holds the method: both players' scoring and conceding over their last 40 matches in the same format,
+  then their meetings; the final chance is half that, half Island Luck's price. Picks under 55% are marked "skip it".
+- Player-record half checked on 6,068 finished matches (12 to 18 Dec 2026), predicting each from earlier ones only:
+
+| Chance given | 2x4 min really hit | 2x6 min really hit |
+|---|---|---|
+| 50-55% | 51% | 57% |
+| 55-60% | 59% | 58% |
+| 60-65% | 63% | 63% |
+| 65-70% | 68% | 64% |
+| 70-80% | 76% | 75% |
+
+That test used standard lines (4.5 to 6.5 and 7.5 to 9.5), not Island Luck's own, so it does not show a profit against the book.
+
 ## The Office (just for you, not on the site)
 Double-click **`office.bat`** (or open http://localhost:8080/office.html while the site is running).
 The six agents work at desks on an NBA court in their team jerseys: Jordan (Bulls #23) at center court with his six
