@@ -7,6 +7,7 @@ import { mlLoad, mlRender } from './moneyline.js';
 import { breakdownHTML, factsHTML, commonFacts } from './casefile.js';
 import { initSheets, followBtn, renderSheets } from './sheets.js';
 import { LOTTO, lottoBuild, oneIn, lottoNote } from './lotto.js';
+import { initEso, esoOnTab } from './eso.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
 // Depth charts + game logs. (site.web.api.espn.com has the same data but refuses requests from Cloudflare.)
@@ -56,9 +57,12 @@ const officeNote = (key, value) => { try { localStorage.setItem(`courtside-edge.
 const SPORT_KEY = 'courtside-edge.sport';
 const SHARED_TABS = ['odds', 'sheets'];
 let sport = 'nba', NBA_LABEL = 'NBA stats for smarter parlays';
-const BNAV = { nba: ['home', 'game', 'parlay', 'check'], nfl: ['nfl-home', 'nfl-game', 'nfl-parlay', 'nfl-check'] };
+const BNAV = { nba: ['home', 'game', 'parlay', 'check'], nfl: ['nfl-home', 'nfl-game', 'nfl-parlay', 'nfl-check'], eso: ['eso-home', 'eso-player', 'eso-h2h', 'odds'] };
+const BNAV_STD = ['Home', 'Games', 'Builder', 'Check'], BNAV_NAMES = { eso: ['Picks', 'Players', 'H2H', 'Odds'] };
+const HOME_TAB = { nba: 'home', nfl: 'nfl-home', eso: 'eso-home' }, SPORT_ICON = { nba: 'favicon.svg', nfl: 'football.svg', eso: 'soccer.svg' };
+const sportOf = tab => tab.startsWith('nfl-') ? 'nfl' : tab.startsWith('eso-') ? 'eso' : 'nba';
 function buildSheet() {
-  $('#bsheet-grid').innerHTML = $$('.tabs .tab').filter(t => SHARED_TABS.includes(t.dataset.tab) || t.dataset.tab.startsWith('nfl-') === (sport === 'nfl'))
+  $('#bsheet-grid').innerHTML = $$('.tabs .tab').filter(t => SHARED_TABS.includes(t.dataset.tab) || sportOf(t.dataset.tab) === sport)
     .map(t => `<button data-tab="${t.dataset.tab}">${t.innerHTML}</button>`).join('');
   $$('#bsheet-grid [data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 }
@@ -67,18 +71,20 @@ function setSport(s) {
   sport = s;
   try { localStorage.setItem(SPORT_KEY, s); } catch { }
   document.body.classList.toggle('sport-nfl', s === 'nfl');
+  document.body.classList.toggle('sport-eso', s === 'eso');
   document.documentElement.classList.remove('pre-nfl');
   $$('.sport-switch button').forEach(b => b.classList.toggle('on', b.dataset.sport === s));
-  $('.brand-ball').src = s === 'nfl' ? 'football.svg' : 'favicon.svg';
-  $('link[rel="icon"]')?.setAttribute('href', s === 'nfl' ? 'football.svg' : 'favicon.svg');
-  $('.brand').dataset.goto = s === 'nfl' ? 'nfl-home' : 'home';
-  $('#season-label').textContent = s === 'nfl' ? `${new Date().getMonth() < 6 ? new Date().getFullYear() - 1 : new Date().getFullYear()} NFL season · stats for smarter parlays` : NBA_LABEL;
-  $$('#bnav [data-tab]').forEach((b, i) => b.dataset.tab = BNAV[s][i]);
+  $('.brand-ball').src = SPORT_ICON[s];
+  $('link[rel="icon"]')?.setAttribute('href', SPORT_ICON[s]);
+  $('.brand').dataset.goto = HOME_TAB[s];
+  $('#season-label').textContent = s === 'eso' ? 'Esports soccer · over / under picks' : s === 'nfl' ? `${new Date().getMonth() < 6 ? new Date().getFullYear() - 1 : new Date().getFullYear()} NFL season · stats for smarter parlays` : NBA_LABEL;
+  $$('#bnav [data-tab]').forEach((b, i) => { b.dataset.tab = BNAV[s][i]; b.lastChild.textContent = (BNAV_NAMES[s] || BNAV_STD)[i]; });
   buildSheet();
 }
 function showTab(name) {
-  if (!SHARED_TABS.includes(name)) setSport(name.startsWith('nfl-') ? 'nfl' : 'nba');
+  if (!SHARED_TABS.includes(name)) setSport(sportOf(name));
   if (name.startsWith('nfl-')) nflOnTab(name);
+  esoOnTab(name);
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   $$('.panel').forEach(p => p.classList.toggle('active', p.id === `tab-${name}`));
   const on = $('.tab.active'), bar = $('.tabs');   // phones: keep the chosen tab visible in the swipeable row
@@ -101,7 +107,7 @@ $$('.tab').forEach(t => t.onclick = () => showTab(t.dataset.tab));
 // Phone bottom bar + More sheet (built from the same tab list, so it stays in step with it).
 buildSheet();
 $$('#bnav [data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
-$$('.sport-switch button').forEach(b => b.onclick = () => showTab(b.dataset.sport === 'nfl' ? 'nfl-home' : 'home'));
+$$('.sport-switch button').forEach(b => b.onclick = () => showTab(HOME_TAB[b.dataset.sport]));
 $('#bnav [data-slip]').onclick = () => $('#slip-open').click();
 $('#bnav [data-more]').onclick =() => { $('#bsheet').hidden = !$('#bsheet').hidden; };
 $('#bsheet').onclick = e => { if (e.target.id === 'bsheet') $('#bsheet').hidden = true; };
@@ -3345,8 +3351,10 @@ function initCheckTab() {
     nba: async l => { const g = parseGamelog(await getJSON(`${ESPN_WEB}/common/v3/sports/basketball/nba/athletes/${l.pid}/gamelog`)).find(x => String(x.id) === String(l.ev));
       return g && g.min > 0 ? STAT_DEFS[l.stat](g) : null; },
     nfl: l => nflGrade(l) } });
+  initEso({ $, $$, esc, getJSON, loading, errBox, ring, spark, american, showTab, pool });
   initNfl({ $, $$, esc, getJSON, loading, errBox, fmt1, ring, spark, american, chancePct, parlayVerdict, shareTicket, showTab, Slip, pool, pbClass, ckParse, ckOdds, openArticle, newsImg, newsKind, ago });
-  { let s = 'nba'; try { s = localStorage.getItem(SPORT_KEY) || 'nba'; } catch { } if (s === 'nfl' && !/^#(?!nfl-)\w/.test(location.hash)) showTab(location.hash.startsWith('#nfl-') ? location.hash.slice(1) : 'nfl-home'); }
+  { let s = 'nba'; try { s = localStorage.getItem(SPORT_KEY) || 'nba'; } catch { } const h = location.hash.slice(1);
+    if ((s === 'nfl' || s === 'eso') && (!h || sportOf(h) !== 'nba')) showTab(h && document.getElementById(`tab-${h}`) ? h : HOME_TAB[s]); }
   document.documentElement.classList.remove('pre-nfl');
   loadHome();
   $('#team-grid').innerHTML = loading('Loading all 30 teams…');

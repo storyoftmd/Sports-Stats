@@ -13,11 +13,12 @@
   <link rel="stylesheet" href="styles.css?v=__V__">
   <link rel="stylesheet" href="redesign.css?v=__V__">
   <link rel="stylesheet" href="nfl.css?v=__V__">
+  <link rel="stylesheet" href="eso.css?v=__V__">
   <script type="importmap">{ "imports": {
     "/reports.js": "/reports.js?v=__V__", "/odds.js": "/odds.js?v=__V__", "/nfl.js": "/nfl.js?v=__V__",
     "/moneyline.js": "/moneyline.js?v=__V__", "/casefile.js": "/casefile.js?v=__V__", "/sheets.js": "/sheets.js?v=__V__",
-    "/lotto.js": "/lotto.js?v=__V__" } }</script>
-  <script>try { if (localStorage.getItem('courtside-edge.sport') === 'nfl' && !/^#(?!nfl-)\w/.test(location.hash)) document.documentElement.classList.add('pre-nfl'); var t = localStorage.getItem('courtside-edge.theme'); if (t && t !== 'midnight') document.documentElement.dataset.theme = t; } catch (e) {}</script>
+    "/lotto.js": "/lotto.js?v=__V__", "/eso.js": "/eso.js?v=__V__", "/esomodel.js": "/esomodel.js?v=__V__" } }</script>
+  <script>try { if (/^(nfl|eso)$/.test(localStorage.getItem('courtside-edge.sport')) && !/^#(?!nfl-|eso-)\w/.test(location.hash)) document.documentElement.classList.add('pre-nfl'); var t = localStorage.getItem('courtside-edge.theme'); if (t && t !== 'midnight') document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
 <body>
   <header class="topbar">
@@ -31,6 +32,7 @@
     <div class="sport-switch" role="group" aria-label="Sport">
       <button data-sport="nba" class="on" title="NBA"><span aria-hidden="true">🏀</span> NBA</button>
       <button data-sport="nfl" title="NFL"><span aria-hidden="true">🏈</span> NFL</button>
+      <button data-sport="eso" title="Esports soccer"><span aria-hidden="true">⚽</span> Esports</button>
     </div>
     <div class="bell-wrap">
       <button class="bell" id="bell" aria-label="Injury report changes" aria-haspopup="true" aria-expanded="false">
@@ -59,6 +61,9 @@
       <button class="tab nfl-tab" data-tab="nfl-injuries" role="tab">Injury Report<small>All 32 teams</small></button>
       <button class="tab nfl-tab" data-tab="nfl-parlay" role="tab">Parlay Builder<small>Auto-built by rating</small></button>
       <button class="tab nfl-tab" data-tab="nfl-check" role="tab">Check My Parlay<small>Grade any slip</small></button>
+      <button class="tab eso-tab" data-tab="eso-home" role="tab">Over / Under<small>Next matches &amp; picks</small></button>
+      <button class="tab eso-tab" data-tab="eso-player" role="tab">Player Form<small>Goals, recent matches</small></button>
+      <button class="tab eso-tab" data-tab="eso-h2h" role="tab">Head-to-Head<small>Every recent meeting</small></button>
       <button class="tab" data-tab="odds" role="tab">Odds Calculator<small>Parlays, payouts &amp; value</small></button>
       <button class="tab" data-tab="sheets" role="tab">✓ My Sheets<small>Parlays you follow</small></button>
       <button class="tab" data-tab="banned" role="tab">🚫 Banned List<small>Your grudge list</small></button>
@@ -288,6 +293,45 @@ SGA 6+ assists -150"></textarea>
       <div id="nfl-h2h-view" class="nfl-out"><p class="empty">Pick two teams to see every recent meeting.</p></div>
     </section>
 
+    <!-- ESPORTS SOCCER -->
+    <section class="panel" id="tab-eso-home">
+      <div class="page-intro"><h2>Esports Soccer: Over / Under</h2>
+        <p>Matches about to start, Island Luck's total goals line, and which side the two players' records point to and why.</p></div>
+      <div class="controls eso-controls">
+        <div class="seg" id="eso-win" role="group" aria-label="Show matches starting in the next">
+          <button data-min="30" class="on">Next 30 min</button><button data-min="60">1 hour</button><button data-min="120">2 hours</button></div>
+        <button class="btn ghost" id="eso-refresh">Refresh</button>
+      </div>
+      <p class="muted" id="eso-sub"></p>
+      <div id="eso-list"></div>
+    </section>
+
+    <section class="panel" id="tab-eso-player">
+      <div class="page-intro"><h2>Player Form</h2>
+        <p>A player's recent matches: goals scored, goals conceded, match totals, and how often they went over any line.</p></div>
+      <form class="controls" id="eso-pl-form">
+        <label>Player <input id="eso-pl" type="search" list="eso-names" placeholder="Player name" autocomplete="off"></label>
+        <label>Format <select id="eso-pl-fmt"><option value="2x4">2x4 min</option><option value="2x6">2x6 min</option></select></label>
+        <label>Line <input id="eso-pl-line" type="number" step="0.5" min="0.5" value="5.5"></label>
+        <button class="btn">Show form</button>
+      </form>
+      <div id="eso-pl-view"><p class="empty">Type a player's name, or tap a player on the Over / Under page.</p></div>
+    </section>
+
+    <section class="panel" id="tab-eso-h2h">
+      <div class="page-intro"><h2>Head-to-Head</h2>
+        <p>Every recent meeting between two players, with the score and whether it went over the line.</p></div>
+      <form class="controls" id="eso-h2h-form">
+        <label>Player A <input id="eso-h2h-a" type="search" list="eso-names" placeholder="Player name" autocomplete="off"></label><span class="vs">vs</span>
+        <label>Player B <input id="eso-h2h-b" type="search" list="eso-names" placeholder="Player name" autocomplete="off"></label>
+        <label>Format <select id="eso-h2h-fmt"><option value="2x4">2x4 min</option><option value="2x6">2x6 min</option></select></label>
+        <label>Line <input id="eso-h2h-line" type="number" step="0.5" min="0.5" value="5.5"></label>
+        <button class="btn">Compare</button>
+      </form>
+      <div id="eso-h2h-view"><p class="empty">Type two players' names to see their meetings.</p></div>
+      <datalist id="eso-names"></datalist>
+    </section>
+
     <section class="panel" id="tab-nfl-pvt">
       <div class="page-intro"><h2>Player vs Team</h2>
         <p>How a player has done against one opponent over the last few seasons, compared with his usual numbers.</p></div>
@@ -455,7 +499,7 @@ Puka Nacua 80+ receiving yards"></textarea>
 
   <footer class="footer">
     <div class="theme-pick" id="theme-pick" role="radiogroup" aria-label="Site theme"><span>Theme</span></div>
-    Data: ESPN public feeds and the official NBA injury report. News stories belong to ESPN; full articles open on ESPN.com.
+    Data: ESPN public feeds, the official NBA injury report and Esports Battle results. News stories belong to ESPN; full articles open on ESPN.com.
     For information only. Past results don't guarantee future performance. Bet responsibly. 21+. If gambling stops being fun, call 1-800-GAMBLER.
     <br><a href="/status.html">Site status</a>
   </footer>

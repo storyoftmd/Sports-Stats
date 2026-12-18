@@ -1,10 +1,12 @@
 // Cloudflare Pages Function: GET /api/proxy?u=<url>
 // Same job as /api/proxy in serve.ps1: fetch allow-listed ESPN / NBA data for the page and cache it at Cloudflare's edge.
 
-const ALLOWED = /^https:\/\/(site\.api\.espn\.com|site\.web\.api\.espn\.com|sports\.core\.api\.espn\.com|content\.core\.api\.espn\.com|ak-static\.cms\.nba\.com|eu\.offering-api\.kambicdn\.com\/offering\/v2018\/islandluck)\//;
+const ALLOWED = /^https:\/\/(site\.api\.espn\.com|site\.web\.api\.espn\.com|sports\.core\.api\.espn\.com|content\.core\.api\.espn\.com|ak-static\.cms\.nba\.com|eu\.offering-api\.kambicdn\.com\/offering\/v2018\/islandluck|football\.esportsbattle\.com\/api)\//;
 
 // How long (seconds) each kind of upstream data stays cached. Keep in step with Get-Ttl in serve.ps1.
 function ttlFor(u) {
+  if (/esports_football/.test(u)) return 45;      // esports soccer lines: matches start every few minutes
+  if (/esportsbattle/.test(u)) return /\/tournaments\/\d+\/matches$/.test(u) ? 86400 : /live=1/.test(u) ? 60 : 600;   // finished tournaments never change; ones still being played are asked for with ?live=1
   if (/kambicdn/.test(u)) return 120;            // Island Luck odds (via Kambi): 2 min, odds move
   if (/injur/.test(u)) return 300;
   if (/\/news/.test(u)) return 300;

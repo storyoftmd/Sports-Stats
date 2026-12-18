@@ -11,7 +11,7 @@ Add-Type -AssemblyName System.Net.Http
 
 $Root = Join-Path $PSScriptRoot 'public'
 $Cache = @{}
-$Allowed = '^https://(site\.api\.espn\.com|site\.web\.api\.espn\.com|sports\.core\.api\.espn\.com|content\.core\.api\.espn\.com|ak-static\.cms\.nba\.com|eu\.offering-api\.kambicdn\.com/offering/v2018/islandluck)/'
+$Allowed = '^https://(site\.api\.espn\.com|site\.web\.api\.espn\.com|sports\.core\.api\.espn\.com|content\.core\.api\.espn\.com|ak-static\.cms\.nba\.com|eu\.offering-api\.kambicdn\.com/offering/v2018/islandluck|football\.esportsbattle\.com/api)/'
 $Http = New-Object System.Net.Http.HttpClient
 $Http.Timeout = [TimeSpan]::FromSeconds(20)
 $Http.DefaultRequestHeaders.Add('User-Agent', 'Mozilla/5.0 (CourtsideEdge local stats viewer)')
@@ -24,6 +24,8 @@ $Mime = @{
 
 # How long (seconds) each kind of upstream data stays cached.
 function Get-Ttl([string]$u) {
+  if ($u -match 'esports_football') { return 45 }     # esports soccer lines: matches start every few minutes
+  if ($u -match 'esportsbattle') { if ($u -match '/tournaments/\d+/matches$') { return 86400 } elseif ($u -match 'live=1') { return 60 } else { return 600 } }   # finished tournaments never change
   if ($u -match 'kambicdn') { return 120 }            # Island Luck odds (via Kambi): 2 min, odds move
   if ($u -match 'injur') { return 300 }               # injuries: 5 min
   if ($u -match '/news') { return 300 }               # news list + articles: 5 min
