@@ -31,6 +31,8 @@ Every push to `main` redeploys the site.
 Over / under picks for matches starting soon, from Island Luck's esports soccer lines and Esports Battle's public results.
 - **Over / Under**: matches in the next 30 minutes, 1 hour or 2 hours, with the pick, the chance, the price and the reasons.
 - **Player Form** and **Head-to-Head**: any Esports Battle player's recent totals, or every recent meeting of two players.
+- **Record**: every pick as it stood at kickoff, graded from the final score, at Island Luck's prices, next to simply taking
+  Island Luck's favorite. Kept in the visitor's browser; counts only matches that were on their screen before kickoff.
 - Cyber Live Arena matches are listed with their line but get no pick: that league's past results aren't published.
 - `public/esomodel.js` holds the method: both players' scoring and conceding over their last 40 matches in the same format,
   then their meetings; the final chance is half that, half Island Luck's price. Picks under 55% are marked "skip it".

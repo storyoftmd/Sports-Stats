@@ -17,7 +17,7 @@
   <script type="importmap">{ "imports": {
     "/reports.js": "/reports.js?v=__V__", "/odds.js": "/odds.js?v=__V__", "/nfl.js": "/nfl.js?v=__V__",
     "/moneyline.js": "/moneyline.js?v=__V__", "/casefile.js": "/casefile.js?v=__V__", "/sheets.js": "/sheets.js?v=__V__",
-    "/lotto.js": "/lotto.js?v=__V__", "/eso.js": "/eso.js?v=__V__", "/esomodel.js": "/esomodel.js?v=__V__" } }</script>
+    "/lotto.js": "/lotto.js?v=__V__", "/eso.js": "/eso.js?v=__V__", "/esomodel.js": "/esomodel.js?v=__V__", "/esorecord.js": "/esorecord.js?v=__V__" } }</script>
   <script>try { if (/^(nfl|eso)$/.test(localStorage.getItem('courtside-edge.sport')) && !/^#(?!nfl-|eso-)\w/.test(location.hash)) document.documentElement.classList.add('pre-nfl'); var t = localStorage.getItem('courtside-edge.theme'); if (t && t !== 'midnight') document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
 <body>
@@ -64,6 +64,7 @@
       <button class="tab eso-tab" data-tab="eso-home" role="tab">Over / Under<small>Next matches &amp; picks</small></button>
       <button class="tab eso-tab" data-tab="eso-player" role="tab">Player Form<small>Goals, recent matches</small></button>
       <button class="tab eso-tab" data-tab="eso-h2h" role="tab">Head-to-Head<small>Every recent meeting</small></button>
+      <button class="tab eso-tab" data-tab="eso-record" role="tab">Record<small>How the picks did</small></button>
       <button class="tab" data-tab="odds" role="tab">Odds Calculator<small>Parlays, payouts &amp; value</small></button>
       <button class="tab" data-tab="sheets" role="tab">✓ My Sheets<small>Parlays you follow</small></button>
       <button class="tab" data-tab="banned" role="tab">🚫 Banned List<small>Your grudge list</small></button>
@@ -303,6 +304,7 @@ SGA 6+ assists -150"></textarea>
         <button class="btn ghost" id="eso-refresh">Refresh</button>
       </div>
       <p class="muted" id="eso-sub"></p>
+      <button class="eso-strip" id="eso-strip" data-goto="eso-record" hidden></button>
       <div id="eso-list"></div>
     </section>
 
@@ -316,6 +318,12 @@ SGA 6+ assists -150"></textarea>
         <button class="btn">Show form</button>
       </form>
       <div id="eso-pl-view"><p class="empty">Type a player's name, or tap a player on the Over / Under page.</p></div>
+    </section>
+
+    <section class="panel" id="tab-eso-record">
+      <div class="page-intro"><h2>Record</h2>
+        <p>How the over / under picks have really done at Island Luck's prices. Each pick is kept as it stood at kickoff, then graded from the final score.</p></div>
+      <div id="eso-rec-view"></div>
     </section>
 
     <section class="panel" id="tab-eso-h2h">

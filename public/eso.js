@@ -4,10 +4,11 @@
 //  • Cyber Live Arena publishes no results we can read, so its matches are listed with their line but get no pick.
 import { FORMATS, MODEL, formatOf, expectedGoals, chanceOver, bookOver } from './esomodel.js';
 import { factsHTML } from './casefile.js';
+import { STAKE, loadRecord, rememberPicks, gradeRecord, waiting, tally, bookTally } from './esorecord.js';
 
 const IL = 'https://eu.offering-api.kambicdn.com/offering/v2018/islandluck/listView/football/esports_football/all/all/matches.json?lang=en_US&market=BS&client_id=200&channel_id=1&useCombined=true';
 const EB = 'https://football.esportsbattle.com/api';
-const REFRESH_MS = 60e3, MAX_TOURS = 4, SKIP_BELOW = 0.55;
+const REFRESH_MS = 60e3, MAX_TOURS = 4, SKIP_BELOW = 55;
 const E = { win: 30, at: 0, matches: [], picks: {}, started: false, open: new Set(), run: 0 };
 const tourCache = new Map(), playerCache = new Map(), meetCache = new Map();
 let H = null;
@@ -140,7 +141,7 @@ function judge(m, ga, gb, meets) {
   if (m.line == null) return { noLine: true, exp, ga, gb, meets };
   const ours = chanceOver(exp.total, m.line), book = bookOver(m.over, m.under), p = (ours + book) / 2;
   const over = p >= 0.5, chance = over ? p : 1 - p;
-  return { exp, ga, gb, meets, ours, book, over, chance, dec: over ? m.over : m.under, skip: chance < SKIP_BELOW, agree: (ours >= 0.5) === (book >= 0.5) };
+  return { line: m.line, exp, ga, gb, meets, ours, book, over, chance, dec: over ? m.over : m.under, bookDec: book >= 0.5 ? m.over : m.under, skip: Math.round(chance * 100) < SKIP_BELOW, agree: (ours >= 0.5) === (book >= 0.5) };
 }
 
 // Reasons, each marked + (helps the pick) or − (goes against it).
@@ -200,6 +201,8 @@ function render() {
   $('#eso-sub').textContent = `${main.length} match${main.length === 1 ? '' : 'es'} with player records, ${clear} clear pick${clear === 1 ? '' : 's'}. Updated ${clock(E.at)}, refreshes every minute.`;
   $$('#eso-list details').forEach(d => d.ontoggle = () => E.open[d.open ? 'add' : 'delete'](+d.dataset.why));
   names();
+  rememberPicks(E.matches.map(m => ({ m, r: E.picks[m.id] })));
+  strip();
 }
 
 // Player names seen on the board fill the search boxes' suggestions.
@@ -211,7 +214,8 @@ function names() {
 async function refresh() {
   const run = ++E.run;
   if (!E.at) H.$('#eso-list').innerHTML = H.loading("Loading Island Luck's esports soccer matches…");
-  try { const m = await loadMatches(); if (run !== E.run) return; E.matches = m; E.at = Date.now(); }
+  try { const m = await loadMatches(); if (run !== E.run) return; E.matches = m; E.at = Date.now();
+    for (const x of m) if (E.picks[x.id]?.chance && E.picks[x.id].line !== x.line) E.picks[x.id] = judge(x, E.picks[x.id].ga, E.picks[x.id].gb, E.picks[x.id].meets); }   // the line moved: judge it again
   catch (e) { if (run === E.run && !E.matches.length) H.$('#eso-list').innerHTML = H.errBox(e); return; }
   for (const m of inWindow()) if (m.covered && (!E.picks[m.id] || E.picks[m.id].error)) { const s = savedPick(m); if (s) E.picks[m.id] = s; }
   render();
@@ -226,6 +230,57 @@ async function refresh() {
     E.picks[m.id] = r;
     render();
   });
+  if (run === E.run) grade();
+}
+
+// ---------------------------------------------------------------- record
+let grading = false;
+async function grade() {
+  if (grading || !waiting(loadRecord()).length) return;
+  grading = true;
+  try {
+    const any = await gradeRecord(async (nick, fmt, opp) => {
+      const g = await playerGames(nick, fmt), rec = Object.values(loadRecord()).filter(r => !r.res && same(r.a, nick) && same(r.b, opp) && r.fmt === fmt);
+      // Older than the matches read for a pick: ask for the two players' meetings instead.
+      const old = rec.some(r => r.t < Date.now() - 864e5 && !g.some(x => same(x.opp, opp) && Math.abs(x.t - r.t) < 6e5));
+      return old ? (await meetings(nick, opp, fmt, 30)).map(x => ({ t: x.t, gf: x.a, ga: x.b, total: x.total, opp })).concat(g) : g;
+    }, H.pool);
+    if (any) strip();
+  } finally { grading = false; }
+  if (on('eso-record')) showRecord();
+}
+
+const money = x => `${x < 0 ? '−' : x > 0 ? '+' : ''}$${Math.abs(x).toFixed(2)}`;
+const graded = () => Object.values(loadRecord()).filter(r => r.res === 'hit' || r.res === 'miss').sort((a, b) => b.t - a.t);
+
+// One-line summary above the picks.
+function strip() {
+  const t = tally(graded().filter(r => !r.skip)), s = H.$('#eso-strip');
+  s.hidden = !t.n;
+  if (t.n) s.innerHTML = `<span>Our record on this device</span><b>${t.hit} of ${t.n}</b><span>clear picks hit (${pc(t.pct)}), ${money(t.profit)} at $${STAKE} each</span>`;
+}
+
+function showRecord() {
+  const { $, esc } = H, all = Object.values(loadRecord()).sort((a, b) => b.t - a.t), g = graded(), view = $('#eso-rec-view');
+  const open = all.filter(r => !r.res).length;
+  if (!g.length) {
+    view.innerHTML = `<p class="empty">No graded picks yet.${open ? ` ${open} pick${open === 1 ? ' is' : 's are'} waiting for a final score.` : ' Open the Over / Under page before matches start and each pick is saved here.'}</p>`;
+    return;
+  }
+  const clear = g.filter(r => !r.skip), c = tally(clear), row = (l, t) => t.n ? `<tr><td>${l}</td><td>${t.hit} of ${t.n}</td><td>${pc(t.pct)}</td><td class="${t.profit < 0 ? 'neg' : 'pos'}">${money(t.profit)}</td></tr>` : '';
+  const band = (lo, hi) => tally(clear.filter(r => r.chance >= lo && r.chance < hi));
+  view.innerHTML = `<div class="eso-stats">${stat(c.n ? `${c.hit}-${c.miss}` : '–', 'clear picks, hit and missed')}${stat(c.n ? pc(c.pct) : '–', 'clear picks hit')}
+      ${stat(c.n ? money(c.profit) : '–', `$${STAKE} on each clear pick`)}${stat(open, 'waiting for a score')}</div>
+    ${c.n < 50 ? `<p class="eso-note">Only ${c.n} clear pick${c.n === 1 ? '' : 's'} graded so far. Give it at least 50 before reading much into it.</p>` : ''}
+    <div class="table-wrap"><table class="eso-out"><thead><tr><th>Which picks</th><th>Hit</th><th>Rate</th><th>$${STAKE} each</th></tr></thead><tbody>
+      ${row('Clear picks', c)}${row('Clear, and the price paid enough', tally(clear.filter(r => r.chance * r.dec >= 1)))}
+      ${row('55–59% chance', band(0.55, 0.6))}${row('60–64% chance', band(0.6, 0.65))}${row('65% and up', band(0.65, 1.01))}
+      ${row('Marked "skip it"', tally(g.filter(r => r.skip)))}${row('All picks', tally(g))}${row("Island Luck's favorite, same matches", bookTally(g))}</tbody></table></div>
+    <h3 class="eso-group">Latest results<small>${g.length > 60 ? 'newest 60 of ' : ''}${g.length}</small></h3>
+    <div class="table-wrap"><table class="eso-out"><thead><tr><th>When</th><th>Match</th><th>Pick</th><th class="hide-sm">Chance</th><th class="hide-sm">Price</th><th>Score</th><th></th></tr></thead><tbody>
+      ${g.slice(0, 60).map(r => `<tr class="${r.skip ? 'dim' : ''}"><td>${day(r.t)}<br><span class="muted">${clock(r.t)}</span></td><td>${esc(r.a)}<br>${esc(r.b)}</td><td>${r.over ? 'Over' : 'Under'} ${r.line}${r.skip ? '<br><span class="muted">skip</span>' : ''}</td>
+        <td class="hide-sm">${pc(r.chance)}</td><td class="hide-sm">${H.american(r.dec)}</td><td>${r.ga}–${r.gb}</td><td class="${r.res === 'hit' ? 'pos' : 'neg'}">${r.res === 'hit' ? 'Hit' : 'Miss'}</td></tr>`).join('')}</tbody></table></div>
+    <p class="muted eso-foot">Saved in this browser only. It counts matches that were on this device's Over / Under page before kickoff.</p>`;
 }
 
 // ---------------------------------------------------------------- player form and head-to-head pages
@@ -266,6 +321,7 @@ async function showH2H() {
 
 // ---------------------------------------------------------------- start
 export function esoOnTab(name) {
+  if (name === 'eso-record') { showRecord(); grade(); }
   if (name !== 'eso-home' && !(name.startsWith('eso-') && !E.at)) return;
   if (Date.now() - E.at > REFRESH_MS) refresh();
 }

@@ -70,3 +70,16 @@ body.sport-eso .bell-wrap { display: none; }
   .sport-switch button.on span { display: none; }
   .topbar .sport-switch + .bell-wrap { margin-left: 4px; }
 }
+
+/* Record */
+.eso-strip { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; width: 100%; margin: 0 0 14px; padding: 10px 14px; text-align: left; cursor: pointer;
+  font: inherit; font-size: 13.5px; color: var(--muted); background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.eso-strip[hidden] { display: none; }
+.eso-strip b { color: var(--text); font-size: 16px; font-variant-numeric: tabular-nums; }
+.eso-strip:hover { border-color: var(--accent); }
+.eso-note { margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; background: var(--card2); font-size: 13.5px; }
+.eso-out .pos { color: var(--good); font-weight: 700; }
+.eso-out .neg { color: var(--bad); font-weight: 700; }
+.eso-out tr.dim td { opacity: .6; }
+.eso-foot { font-size: 13px; }
+#tab-eso-record .eso-out td:first-child { white-space: normal; }
